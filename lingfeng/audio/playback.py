@@ -175,7 +175,8 @@ def _playback_worker(connection, state, settings, router_factory=None, language=
 
 class ProcessRouter:
     """IPC facade for playback, auditions, MIDI monitoring and live controls."""
-    def __init__(self, settings, router_factory=None, cancel=None):
+    def __init__(self, settings, router_factory=None, cancel=None, *, language=None):
+        self.language=language
         if cancel is not None and cancel.is_set():
             raise RuntimeError(tr('音源加载已取消。'))
         context = multiprocessing.get_context('spawn')
@@ -196,7 +197,7 @@ class ProcessRouter:
             # All audio work is isolated from the GUI. Native rendering uses a
             # local thread here; a daemon child cannot outlive a crashed GUI.
             self.process = context.Process(target=_playback_worker,
-                args=(child, self.state, settings, router_factory,i18n.LANGUAGE), daemon=True, name='LingfengPlayback')
+                args=(child, self.state, settings, router_factory,language or i18n.LANGUAGE), daemon=True, name='LingfengPlayback')
             self.process.start()
             child.close()
             # Include the native renderer's 60-second sample-loading allowance.
@@ -279,18 +280,19 @@ class ProcessRouter:
                 token = self.sequence
                 event, values = threading.Event(), []
                 self.pending[token] = (event, values)
-            packet = (command, token, args, i18n.LANGUAGE)
+            language=getattr(self,'language',None) or i18n.LANGUAGE
+            packet = (command, token, args, language)
             # Only adjacent, unobserved schedule replacements can be discarded.
             # MIDI messages and synchronous replies remain ordering barriers.
             if self.outbound and command in ('revise', 'recording') and self.outbound[-1][0] == command and self.outbound[-1][1] is None:
                 self.outbound[-1] = packet
-            elif self.outbound and command == 'midi' and token is None and self.outbound[-1][0] == 'midi_batch' and self.outbound[-1][3] == i18n.LANGUAGE and len(self.outbound[-1][2]) < 256:
+            elif self.outbound and command == 'midi' and token is None and self.outbound[-1][0] == 'midi_batch' and self.outbound[-1][3] == language and len(self.outbound[-1][2]) < 256:
                 self.outbound[-1][2].append(args)
             else:
                 if len(self.outbound) >= 512:
                     self.pending.pop(token, None)
                     raise RuntimeError(tr('音频命令过多，请停止播放后重试。'))
-                self.outbound.append(('midi_batch', None, [args], i18n.LANGUAGE) if command == 'midi' and token is None else packet)
+                self.outbound.append(('midi_batch', None, [args], language) if command == 'midi' and token is None else packet)
             self.outbound_ready.notify()
         if wait:
             try:
@@ -335,7 +337,7 @@ class ProcessRouter:
                 with self.lock:
                     self.closing = True
                     self.outbound.clear()
-                    self.outbound.append(('close', None, (), i18n.LANGUAGE))
+                    self.outbound.append(('close', None, (), getattr(self,'language',None) or i18n.LANGUAGE))
                     self.outbound_ready.notify_all()
             except (EOFError, BrokenPipeError, OSError):
                 pass

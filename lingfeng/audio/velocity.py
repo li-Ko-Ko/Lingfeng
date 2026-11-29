@@ -81,8 +81,7 @@ def sfz_ranges(root, relative):
     return regions
 
 
-def sf2_ranges(path, bank, program):
-    """Read SoundFont hydra tables, including global/local range inheritance."""
+def _sf2_tables(path, names):
     tables = {}
     with Path(path).open('rb') as stream:
         header = stream.read(12)
@@ -103,9 +102,28 @@ def sf2_ranges(path, bank, program):
                     name, length = struct.unpack('<4sI', stream.read(8))
                     if stream.tell() + length > stop:
                         raise ValueError('Invalid SF2 preset table')
-                    tables[name] = stream.read(length)
-                    stream.seek(length % 2, 1)
+                    if name in names:
+                        tables[name] = stream.read(length)
+                        stream.seek(length % 2, 1)
+                    else:stream.seek(length + length % 2, 1)
             stream.seek(stop + size % 2)
+    return tables
+
+
+def sf2_drum_presets(path):
+    """Read the native SoundFont percussion bank without loading the samples."""
+    data = _sf2_tables(path, {b'phdr'}).get(b'phdr', b'')
+    fmt = '<20sHHHIII'
+    if not data or len(data) % struct.calcsize(fmt):
+        raise ValueError('Missing or malformed SF2 preset headers')
+    rows = list(struct.iter_unpack(fmt, data))
+    return [(program, name.split(b'\0',1)[0].decode('latin1').strip())
+            for name, program, bank, *_ in rows[:-1] if bank == 128 and program < 128]
+
+
+def sf2_ranges(path, bank, program):
+    """Read SoundFont hydra tables, including global/local range inheritance."""
+    tables = _sf2_tables(path, {b'phdr', b'inst', b'pbag', b'ibag', b'pgen', b'igen'})
 
     def records(name, fmt):
         data = tables.get(name, b''); size = struct.calcsize(fmt)

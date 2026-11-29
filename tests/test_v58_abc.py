@@ -125,6 +125,114 @@ w: sing- ing _ 文 \- \u005f
             path.write_text('X:1\nL:1/4\nK:C\nC4|', encoding='utf-8-sig')
             self.assertEqual(read_abc(path).title, 'demo')
 
+    def test_shared_six_beat_bar_keeps_instrument_and_next_downbeat_aligned(self):
+        source = parse_abc("""X:1
+M:4/4
+L:1/16
+V:Vocal
+V:Instrumental
+K:none
+[V:Vocal] z16 | z16 | z16 | z16 | "B"z24 | "Amaj7"E16 |
+[V:Instrumental] Z4 | ^g'2 a'2 b'2 ^d'4 b b9 B ^c e c | G16 |
+""")
+        project = project_from_abc(source, **source.defaults())
+        self.assertEqual([(m.numerator, m.denominator) for m in project.measures],
+                         [(4, 4)] * 4 + [(6, 4), (4, 4)])
+        self.assertEqual(project.starts, [beat * PPQ for beat in (0, 4, 8, 12, 16, 22, 26)])
+        self.assertEqual([(n.start, n.duration, n.pitch) for n in project.instrument_notes[-5:]], [
+            (21*PPQ, PPQ//4, 71), (21*PPQ + PPQ//4, PPQ//4, 73),
+            (21*PPQ + PPQ//2, PPQ//4, 76), (21*PPQ + 3*PPQ//4, PPQ//4, 73),
+            (22*PPQ, 4*PPQ, 67),
+        ])
+        self.assertEqual([(n.start, n.duration) for n in project.notes], [(22*PPQ, 4*PPQ)])
+        self.assertEqual([(c.start, c.duration, c.name) for c in project.chords[-2:]],
+                         [(16*PPQ, 6*PPQ, 'B'), (22*PPQ, 4*PPQ, 'Amaj7')])
+        vocal_only = project_from_abc(source, **(source.defaults() | {'instrument': None}))
+        self.assertEqual(vocal_only.starts, project.starts)
+
+    def test_conflicting_voice_lengths_do_not_imply_a_meter_change(self):
+        source = parse_abc('X:1\nM:4/4\nL:1/16\nK:C\n'
+                           '[V:Vocal] z16 | z24 | D16 |\n[V:Ins] C16 | E16 | F16 |')
+        with self.assertRaisesRegex(ValueError, '第 2 小节超过拍号长度'):
+            project_from_abc(source, **source.defaults())
+
+    def test_mixed_case_minor_major_seventh_with_and_without_bass(self):
+        source = parse_abc('X:1\nM:4/4\nL:1/4\nK:none\n"AmMaj7"z2 "AmMaj7/E"z2 |')
+        project = project_from_abc(source, **source.defaults())
+        self.assertEqual([(c.start, c.name) for c in project.chords], [(0, 'AmM7'), (2*PPQ, 'AmM7/E')])
+
+    def test_final_rest_overflow_preserves_pickup_and_shared_end(self):
+        source = parse_abc('X:1\nM:4/4\nL:1/16\nK:C\n'
+                           '[V:Vocal] z4 | C16 | z30 |]\n'
+                           '[V:Ins] z4 | z16 | G4 z18')
+        project = project_from_abc(source, **source.defaults())
+        self.assertEqual(project.starts, [0, PPQ, 5*PPQ, 9*PPQ, 25*PPQ//2])
+        self.assertEqual([(n.start, n.duration) for n in project.notes], [(PPQ, 4*PPQ)])
+        self.assertEqual([(n.start, n.duration) for n in project.instrument_notes], [(5*PPQ, PPQ)])
+        self.assertEqual(project.contexts[-1].end, project.end)
+
+    def test_final_rest_expansion_respects_meter_and_project_limit(self):
+        source = parse_abc('X:1\nL:1/4\nK:C\nC4 | [M:3/4] z9 |]')
+        project = project_from_abc(source, **source.defaults())
+        self.assertEqual(project.starts, [0, 4*PPQ, 7*PPQ, 10*PPQ, 13*PPQ])
+        source = parse_abc('X:1\nL:1/4\nK:C\nC4 | z4000 |]')
+        with self.assertRaisesRegex(ValueError, '1000'):
+            project_from_abc(source, **source.defaults())
+
+    def test_short_ending_preserves_written_rests_and_nominal_meter(self):
+        from lingfeng.music.abc_export import serialize_abc
+        from lingfeng.music.project_import import insert_project
+        source = parse_abc('X:1\nM:4/4\nL:1/8\nK:C\n'
+                           '[V:Vocal] C8 | z4 z |]\n[V:Ins] Z | E z4 |]')
+        project = project_from_abc(source, **source.defaults())
+        self.assertEqual(project.starts, [0, 4*PPQ, 13*PPQ//2])
+        self.assertEqual((project.measures[-1].numerator, project.measures[-1].denominator), (4, 4))
+        self.assertEqual(project.instrument_notes[-1].end, 9*PPQ//2)
+        self.assertNotIn('actual_ticks', project.to_dict()['measures'][0])
+        saved = Project.from_dict(project.to_dict())
+        self.assertEqual(saved.starts, project.starts)
+        exported = parse_abc(serialize_abc(project))
+        self.assertEqual(project_from_abc(exported, **exported.defaults()).end, project.end)
+        insert_project(saved, 0, project)
+        self.assertEqual(saved.notes[-1].start, project.end)
+        saved.change_meter(1, 3, 4)
+        self.assertIsNone(saved.measures[1].actual_ticks)
+        self.assertEqual(saved.notes[-1].start, 7*PPQ)
+        self.assertEqual(saved.measures[-1].ticks, 5*PPQ//2)
+
+    def test_ambiguous_endings_keep_nominal_length(self):
+        for ending in ('z |', 'z2 |]', 'Z |]', '[C E3] |]'):
+            with self.subTest(ending=ending):
+                source = parse_abc('X:1\nM:4/4\nL:1/4\nK:C\n'
+                                   '[V:Vocal] C4 | z |]\n[V:Ins] Z | '+ending)
+                project = project_from_abc(source, **source.defaults())
+                self.assertEqual(project.end, 8*PPQ)
+
+    def test_inserted_partial_bar_preserves_following_notes_and_sections_in_standard_abc(self):
+        from lingfeng.music.abc_export import serialize_abc
+        from lingfeng.music.project_import import insert_project
+        source = parse_abc('X:1\nM:4/4\nL:1/4\nK:C\nC4 | z z |]')
+        fragment = project_from_abc(source, **source.defaults())
+        destination = parse_abc('X:1\nM:4/4\nL:1/4\nK:C\n"^Section: Chorus"E2 z2 |')
+        project = project_from_abc(destination, **destination.defaults())
+        insert_project(project, 0, fragment)
+        text = serialize_abc(project)
+        exported = parse_abc(text)
+        restored = project_from_abc(exported, **exported.defaults())
+        self.assertEqual(restored.starts, [0, 4*PPQ, 6*PPQ, 10*PPQ])
+        self.assertEqual(restored.measures[1].nominal_ticks, 4*PPQ)
+        self.assertEqual(restored.notes[-1].start, 6*PPQ)
+        self.assertEqual(restored.measures[2].section_points(), project.measures[2].section_points())
+        ordinary = parse_abc(text.replace('I:lingfeng-partial-measure\n', ''))
+        self.assertEqual(project_from_abc(ordinary, **ordinary.defaults()).starts[2], 8*PPQ)
+
+    def test_overflow_with_later_music_remains_invalid(self):
+        for bars in ('C4 | z20 | D4 |', 'C4 | z4 D z |'):
+            with self.subTest(bars=bars):
+                source = parse_abc('X:1\nL:1/4\nK:C\n' + bars)
+                with self.assertRaisesRegex(ValueError, '超过拍号长度'):
+                    project_from_abc(source, **source.defaults())
+
     def test_invalid_inputs_explain_rejection(self):
         with self.assertRaisesRegex(ValueError, '第 4 行'):
             parse_abc('X:1\nL:1/4\nK:C\nC0|')

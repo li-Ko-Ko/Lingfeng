@@ -60,7 +60,7 @@ class UIRegressionTests(unittest.TestCase):
         self.w.dirty=False;self.w.close();self.w.deleteLater();QToolTip.hideText();APP.processEvents()
     def test_menu_order_and_resize_exclusions(self):
         w=self.w;menu=w.findChild(QMenuBar)
-        self.assertEqual([a.text() for a in menu.actions()],['伶风','文件','编辑','视图','工具','设置','帮助'])
+        self.assertEqual([a.text() for a in menu.actions()],['伶风','文件','编辑','视图','工具','帮助'])
         for child in [*w.title_bar.window_buttons,w.chord_lane,w.shared_scroll,menu]:
             self.assertEqual(w.resize_hit(child.mapTo(w,child.rect().center())),0)
         self.assertEqual(w.resize_hit(QPoint(0,w.height()//2)),10)
@@ -68,13 +68,15 @@ class UIRegressionTests(unittest.TestCase):
         QTest.mouseClick(w.title_bar.window_buttons[0],Qt.MouseButton.LeftButton);self.assertTrue(w.isMinimized());w.showNormal()
     def test_single_scrollbar_shared_keys_tools_and_independent_float(self):
         w=self.w;w.open_harmony();QTest.qWait(40);r,h=w.roll,w.harmony_window.roll
-        self.assertTrue(w.shared_scroll.isVisible());self.assertFalse(r.horizontalScrollBar().isVisible());self.assertFalse(h.horizontalScrollBar().isVisible())
+        self.assertTrue(w.shared_scroll.isVisible());self.assertFalse(r.horizontalScrollBar().isVisible());self.assertTrue(h.horizontalScrollBar().isVisible())
+        self.assertTrue(w.harmony_window.isFloating());w.harmony_window.sync.setChecked(True)
         w.shared_scroll.setValue(300);self.assertEqual(r.horizontalScrollBar().value(),h.horizontalScrollBar().value());self.assertEqual(r.horizontalScrollBar().value(),300)
+        w.switch_workspace('score');w.open_score_roll('chords',0)
         w.view_controls.range.setCurrentIndex(1);self.assertEqual(r.pitches,h.pitches);self.assertIn(48,r.pitches);self.assertIn(60,r.pitches)
         w.view_controls.height.setValue(25);self.assertEqual(h.row_height,25)
         w.tool.setCurrentIndex(w.tool.findData('draw'));w.grid.set_triplet(True);self.assertEqual((r.tool,r.grid,r.duration),(h.tool,h.grid,h.duration))
         self.assertFalse(w.harmony_window.toolbar.isVisible());self.assertFalse(hasattr(w.harmony_window,'pattern'))
-        w.harmony_window.setFloating(True);QTest.qWait(40);self.assertFalse(w.rolls_linked());self.assertTrue(w.harmony_window.toolbar.isVisible())
+        w.switch_workspace('compose');w.open_harmony();w.harmony_window.sync.setChecked(False);QTest.qWait(40);self.assertFalse(w.rolls_linked());self.assertTrue(w.harmony_window.toolbar.isVisible())
         before=r.horizontalScrollBar().value();h.horizontalScrollBar().setValue(650);self.assertEqual(r.horizontalScrollBar().value(),before)
         h.set_row_height(30);self.assertEqual(r.row_height,25);self.assertEqual(h.row_height,30)
         w.harmony_window.sync.setChecked(True);h.horizontalScrollBar().setValue(400);self.assertEqual(r.horizontalScrollBar().value(),h.horizontalScrollBar().value())
@@ -100,7 +102,7 @@ class UIRegressionTests(unittest.TestCase):
         self.assertEqual(r.selected_chords,{c.id for c in w.project.chords[1:5]+w.project.chords[6:8]})
     def test_shared_ruler_selection_when_only_chord_roll_visible(self):
         w=self.w;w.open_harmony();w.visibility_actions['melody'].setChecked(False);QTest.qWait(25)
-        self.assertIs(w.timeline.roll,w.harmony_window.roll)
+        self.assertTrue(w.harmony_window.isFloating());self.assertIs(w.timeline.roll,w.main_roll)
         pos=QPoint(round(w.timeline.x_at(4000)),12);QTest.mouseClick(w.timeline,Qt.MouseButton.LeftButton,pos=pos)
         self.assertEqual(w.roll.selection,w.harmony_window.roll.selection);self.assertGreaterEqual(w.roll.selection[0][0],3840)
     def test_highlight_changes_chord_pitch_rows_only(self):
@@ -111,7 +113,7 @@ class UIRegressionTests(unittest.TestCase):
         for p in [61,62,65]:self.assertEqual(pixel(before,2600,p),pixel(after,2600,p))
         self.assertEqual(pixel(before,4400,64),pixel(after,4400,64))
     def test_replay_and_follow_playhead(self):
-        w=self.w;w.open_harmony();QTest.qWait(35);real=w.transport;real.stop()
+        w=self.w;w.open_harmony();w.harmony_window.sync.setChecked(True);QTest.qWait(35);real=w.transport;real.stop()
         class Fake:
             playing=True;tick=28000;starts=[]
             def stop(self):self.playing=False

@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from lingfeng.music.model import Chord, Note, PATTERNS, QUALITIES, PPQ, uid
 from lingfeng.platform.i18n import tr
 from lingfeng.platform.rhythm_preferences import enabled as rhythm_recognition_enabled
+from lingfeng.platform.chord_preferences import display_context, relative_major_enabled
 
-from lingfeng.music.quality_catalog import QUALITY_LABELS
+from lingfeng.music.quality_catalog import QUALITY_LABELS, written_quality
 QUALITY_ORDER=list(QUALITIES)
 
 
@@ -14,7 +15,7 @@ def set_quality_order(order):
     QUALITY_ORDER[:]=list(dict.fromkeys(q for q in order if isinstance(q,str) and q in QUALITIES))+[q for q in QUALITIES if q not in order]
 
 
-def quality_items():return [(q,(q or 'M')+' · '+tr(QUALITY_LABELS[q])) for q in QUALITY_ORDER]
+def quality_items():return [(q,(written_quality(q) or 'M')+' · '+tr(QUALITY_LABELS[q])) for q in QUALITY_ORDER]
 
 
 def _preserve_compact_notes(chord):
@@ -142,17 +143,25 @@ def change_root(chord,target,project=None,regenerate_notes=True):
             chord.pattern=result.pattern;chord.gate=result.gate;chord.notes=result.notes;chord.bar_aligned=True
 
 
-def chord_contexts(project,chord):
+def chord_contexts(project,chord,*,roll=False):
     result=[]
     for context in project.contexts:
         if context.start>=chord.end or context.end<=chord.start:continue
+        if roll:context=display_context(context)
         if not result or (context.tonic,context.mode)!=(result[-1].tonic,result[-1].mode):result.append(context)
-    return result or [project.context_at(chord.start)]
+    if result:return result
+    context=project.context_at(chord.start)
+    return [display_context(context) if roll else context]
 
 
-def roman_label(project,chord,flat=False):
+def roman_label(project,chord,flat=False,*,roll=False):
     # Slash remains reserved for a bass note; arrows mark temporal key changes.
-    return ' → '.join(chord.roman(c.tonic,flat,c.mode) for c in chord_contexts(project,chord))
+    labels=[]
+    for c in chord_contexts(project,chord,roll=roll):
+        label=chord.roman(c.tonic,flat,c.mode)
+        if not (roll and relative_major_enabled() and labels and labels[-1]==label):
+            labels.append(label)
+    return ' → '.join(labels)
 
 
 def contextual_chord_name(project,chord,context=None):
@@ -161,7 +170,7 @@ def contextual_chord_name(project,chord,context=None):
     symbol=chord.display_symbol
     if symbol is None:return tr('未识别')
     context=context or project.context_at(chord.start)
-    label=tone_for(symbol.root,context,chord).name+symbol.quality
+    label=tone_for(symbol.root,context,chord).name+written_quality(symbol.quality)
     if symbol.bass is not None:label+='/'+tone_for(symbol.bass,context,chord).name
     return label
 
@@ -176,35 +185,37 @@ def chord_degree_text(project,chord,pitch,context=None,unicode=True):
     return degree_label(pitch,context or project.context_at(chord.start),chord,unicode)
 
 
-def chord_details(project,chord,tick=None,compact=False):
+def chord_details(project,chord,tick=None,compact=False,*,roll=False):
     """Actual voicing, its scale degrees, and the lowest performed pitch."""
     from html import escape
     from lingfeng.platform.i18n import tr
-    if compact:return compact_chord_details(project,chord)
+    if compact:return compact_chord_details(project,chord,roll=roll)
     pitches=sorted({n.pitch for n in chord.render_notes()})
-    heading=escape(roman_label(project,chord,chord.flat)+' · '+contextual_chord_name(project,chord))
+    heading=escape(roman_label(project,chord,chord.flat,roll=roll)+' · '+contextual_chord_name(project,chord))
     if not pitches:return '<b>'+heading+'</b><br>'+tr('空白和弦区间，尚无音符。')
     lines=['<b>'+heading+'</b>']
-    for context in chord_contexts(project,chord):
+    for context in chord_contexts(project,chord,roll=roll):
         tonic=context.tonic
         rows=' · '.join(escape(chord_degree_text(project,chord,p,context)+' = '+chord_pitch_name(project,chord,p,context)) for p in pitches)
         bass=pitches[0];bass_text=escape(chord_degree_text(project,chord,bass,context)+' = '+chord_pitch_name(project,chord,bass,context))
-        lines.extend(['<b>'+escape('1 = '+chord_pitch_name(project,chord,tonic,context)+' · '+context.mode)+'</b>',tr('和弦音')+'：'+rows,tr('实际低音')+'：'+bass_text])
+        mode='' if roll and relative_major_enabled() else ' · '+context.mode
+        lines.extend(['<b>'+escape('1 = '+chord_pitch_name(project,chord,tonic,context)+mode)+'</b>',tr('和弦音')+'：'+rows,tr('实际低音')+'：'+bass_text])
     return '<br>'.join(lines)
 
 
-def compact_chord_details(project,chord):
+def compact_chord_details(project,chord,*,roll=False):
     """Creation hints: actual pitch classes, ordered and numbered by the chord."""
     from html import escape
     from lingfeng.music.chord_spelling import QUALITY_DEGREES, tone_for, Tone, accidental, NATURALS
     from lingfeng.music.model import QUALITIES, MAJOR
     from lingfeng.ui.theme import roll_pitch_name
     pitches=sorted({n.pitch for n in chord.render_notes()})
-    title=escape(roman_label(project,chord,chord.flat)+' · '+contextual_chord_name(project,chord))
+    title=escape(roman_label(project,chord,chord.flat,roll=roll)+' · '+contextual_chord_name(project,chord))
     if not pitches:return '<b>'+title+'</b><br>'+tr('空白和弦区间，尚无音符。')
     pcs=list(dict.fromkeys(p%12 for p in pitches));parts=['<b>'+title+'</b>']
-    for context in chord_contexts(project,chord):
-        parts.append('<div style="margin-top:6px"><b>'+escape('1 = '+roll_pitch_name(context.tonic)+' · '+context.mode)+'</b></div>')
+    for context in chord_contexts(project,chord,roll=roll):
+        mode='' if roll and relative_major_enabled() else ' · '+context.mode
+        parts.append('<div style="margin-top:6px"><b>'+escape('1 = '+roll_pitch_name(context.tonic)+mode)+'</b></div>')
         names=[]
         if chord.recognized and not chord.marked:
             root=tone_for(chord.root,context,chord)
@@ -386,6 +397,9 @@ def chord_for_degree(project, old, degree, size):
 
     context = project.context_at(old.start)
     index = degree - 1
+    if relative_major_enabled():
+        from lingfeng.music.model import MAJOR, MODE_MAJOR_OFFSETS
+        index = (index - MAJOR.index(MODE_MAJOR_OFFSETS[context.mode])) % 7
     root = scale_pitch(index, context)
     intervals = tuple(scale_pitch(index + 2 * i, context) - root for i in range(size))
     quality = next(q for q, tones in QUALITIES.items() if tones == intervals)

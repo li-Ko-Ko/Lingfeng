@@ -49,39 +49,39 @@ class WorkspaceTests(unittest.TestCase):
         w=self.w
         for pane in self.panes():
             action=w.visibility_actions[pane.key];action.setChecked(True);pane.setFloating(True);APP.processEvents()
-            self.assertFalse(action.isChecked());self.assertTrue(pane.isVisible());self.assertTrue(pane.isFloating())
+            self.assertEqual(action.isChecked(),pane is w.harmony_window);self.assertTrue(pane.isVisible());self.assertTrue(pane.isFloating())
             w.refresh();w.mount_panels();self.assertTrue(pane.isVisible())
-            pane.setFloating(False);self.assertTrue(action.isChecked());self.assertTrue(pane.isVisible());self.assertIs(pane.window(),w)
+            pane.setFloating(False);self.assertTrue(action.isChecked());self.assertTrue(pane.isVisible());self.assertIs(pane.window(),pane if pane is w.harmony_window else w)
     def test_close_float_stays_hidden_until_view_check_docks(self):
         w=self.w
         for pane in self.panes():
             pane.setFloating(True);pane.close();APP.processEvents();self.assertTrue(pane.isFloating());self.assertFalse(pane.isVisible());self.assertFalse(w.visibility_actions[pane.key].isChecked())
             w.mount_panels();w.refresh();self.assertFalse(pane.isVisible())
             w.visibility_actions[pane.key].setChecked(True);APP.processEvents()
-            self.assertFalse(pane.isFloating());self.assertTrue(pane.isVisible());self.assertIs(pane.window(),w)
+            self.assertEqual(pane.isFloating(),pane is w.harmony_window);self.assertTrue(pane.isVisible());self.assertIs(pane.window(),pane if pane is w.harmony_window else w)
     def test_view_check_reclaims_a_visible_float(self):
         w=self.w
         for pane in self.panes():
             pane.setFloating(True);w.visibility_actions[pane.key].setChecked(True)
-            self.assertFalse(pane.isFloating());self.assertTrue(pane.isVisible())
+            self.assertEqual(pane.isFloating(),pane is w.harmony_window);self.assertTrue(pane.isVisible())
             w.visibility_actions[pane.key].setChecked(False);self.assertFalse(pane.isVisible())
-    def test_navigation_and_undo_reuse_float_without_checking_view(self):
+    def test_navigation_and_undo_reopen_the_independent_chord_window(self):
         w=self.w;pane=w.harmony_window;r=pane.roll;pane.setFloating(True);pane.close();APP.processEvents()
-        w.open_harmony(w.project.chords[0].id);self.assertTrue(pane.isFloating());self.assertTrue(pane.isVisible());self.assertFalse(w.visibility_actions['harmony'].isChecked())
+        w.open_harmony(w.project.chords[0].id);self.assertTrue(pane.isFloating());self.assertTrue(pane.isVisible());self.assertTrue(w.visibility_actions['harmony'].isChecked())
         pane.activateWindow();r.setFocus();APP.processEvents();w.edit_notes(r,[Note(0,240,63)],[]);w.undo()
-        self.assertTrue(pane.isFloating());self.assertFalse(w.visibility_actions['harmony'].isChecked());self.assertIs(APP.activeWindow(),pane)
+        self.assertTrue(pane.isFloating());self.assertTrue(w.visibility_actions['harmony'].isChecked());self.assertIs(APP.activeWindow(),pane)
         w.melody_window.setFloating(True);w.switch_input_roll(r);self.assertTrue(w.melody_window.isFloating());self.assertFalse(w.visibility_actions['melody'].isChecked())
     def test_score_roundtrip_preserves_closed_float_and_docked_checkbox(self):
         w=self.w;w.melody_window.setFloating(True);w.melody_window.close();APP.processEvents();w.visibility_actions['harmony'].setChecked(True)
         w.switch_workspace('score');w.switch_workspace('compose');APP.processEvents()
         self.assertTrue(w.melody_window.isFloating());self.assertFalse(w.melody_window.isVisible());self.assertFalse(w.visibility_actions['melody'].isChecked())
-        self.assertFalse(w.harmony_window.isFloating());self.assertTrue(w.visibility_actions['harmony'].isChecked());self.assertTrue(w.harmony_window.isVisible())
+        self.assertTrue(w.harmony_window.isFloating());self.assertTrue(w.visibility_actions['harmony'].isChecked());self.assertTrue(w.harmony_window.isVisible())
     def test_language_preserves_visible_and_closed_float_states(self):
         w=self.w;w.melody_window.setFloating(True);w.harmony_window.setFloating(True);w.harmony_window.close();APP.processEvents()
         w.change_language('en',False);APP.processEvents()
         self.assertTrue(w.melody_window.isFloating());self.assertTrue(w.melody_window.isVisible());self.assertFalse(w.visibility_actions['melody'].isChecked())
         self.assertTrue(w.harmony_window.isFloating());self.assertFalse(w.harmony_window.isVisible());self.assertFalse(w.visibility_actions['harmony'].isChecked())
-        w.visibility_actions['harmony'].setChecked(True);self.assertFalse(w.harmony_window.isFloating());self.assertTrue(w.harmony_window.isVisible())
+        w.visibility_actions['harmony'].setChecked(True);self.assertTrue(w.harmony_window.isFloating());self.assertTrue(w.harmony_window.isVisible())
     def test_view_check_from_score_returns_roll_to_main_compose(self):
         w=self.w;w.melody_window.setFloating(True);w.switch_workspace('score');w.visibility_actions['melody'].setChecked(True)
         self.assertEqual(w.workspace,'compose');self.assertFalse(w.melody_window.isFloating());self.assertTrue(w.visibility_actions['melody'].isChecked())
@@ -93,16 +93,16 @@ class WorkspaceTests(unittest.TestCase):
     def test_language_rebuild_disposes_focused_peer_windows(self):
         from shiboken6 import isValid
         w=self.w;old=[]
-        for pane in self.panes():pane.setFloating(True)
+        w.open_harmony();w.melody_window.setFloating(True)
         w.harmony_window.activateWindow();w.harmony_window.roll.setFocus();APP.processEvents()
         for language in ('en','zh','en'):
             old.extend(self.panes());w.change_language(language,False)
         APP.sendPostedEvents(None,QEvent.Type.DeferredDelete);APP.processEvents()
         self.assertTrue(all(not isValid(pane) for pane in old))
         self.assertTrue(all(pane.isVisible() and pane.isFloating() for pane in self.panes()))
-        self.assertTrue(all(not w.visibility_actions[pane.key].isChecked() for pane in self.panes()))
+        self.assertTrue(w.visibility_actions['harmony'].isChecked());self.assertFalse(w.visibility_actions['melody'].isChecked())
     def test_captured_recipe_defaults_to_separator_format_and_sorted_storage(self):
-        w=self.w;w.project.chords=[Chord(0,960),Chord(960,960,53),Chord(1920,960,55)]
+        w=self.w;w.project.chords=[Chord(0,960),Chord(960,960,53),Chord(1920,1920,55)]
         ids={c.id for c in w.project.chords}
         from lingfeng.ui.progression_dialogs import ProgressionEntryDialog
         def confirm(dialog):
@@ -119,8 +119,8 @@ class WorkspaceTests(unittest.TestCase):
                 return super().drawText(*args)
         image=QImage(1000,80,QImage.Format.Format_ARGB32);painter=Recorder(image);r.paint_ruler(painter,1000,r.timeline_height,r.x_at);painter.end()
         find=lambda label:next((x,y) for text,x,y in painter.texts if text==label)
-        self.assertEqual(find('1')[1],find('Intro')[1]);self.assertGreater(find('Intro')[0],find('1')[0])
+        self.assertEqual(find('1')[1],find('intro')[1]);self.assertGreater(find('intro')[0],find('1')[0])
         self.assertEqual(find('4/4')[0],find('1')[0]);self.assertEqual(find('4/4')[1],find('1=C3 · Ionian')[1]);self.assertGreater(find('4/4')[1],find('1')[1])
-        self.assertAlmostEqual(find('1=C3 · Ionian')[0]-find('4/4')[0],find('1=F3 · Aeolian')[0]-find('3/4')[0])
+        self.assertAlmostEqual(find('1=C3 · Ionian')[0]-find('4/4')[0],find('1=G#2 · F3 Aeolian')[0]-find('3/4')[0])
 
 if __name__=='__main__':unittest.main()

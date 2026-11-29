@@ -185,6 +185,27 @@ class TupletGroupTests(unittest.TestCase):
                 self.assertTrue(all(g['complete']and len(g['units'])==3 for g in layout.tuplet_groups))
                 self.assertEqual(len(self.assert_above_ink(layout,pages)),2)
 
+    def test_all_triplet_pulses_and_subdivided_middle_pulse(self):
+        for pulse in (2560,1280,640,320,160,80,40,20):
+            lengths=[pulse]*3
+            if pulse>20:lengths[1:2]=[pulse//2,pulse//2]
+            notes=[];start=0
+            for index,length in enumerate(lengths):
+                notes.append(Note(start,length,60+index));start+=length
+            layout=ScoreLayout(song(notes,bars=2))
+            group,=layout.tuplet_groups
+            self.assertTrue(group['complete'])
+            self.assertEqual((group['duration'],group['start'],group['end']),(pulse,0,3*pulse))
+            self.assertEqual(group['source_ids'],tuple(n.id for n in notes))
+
+        lengths=[320,320,320,320,160,160,320,320,320,320]
+        notes=[];start=0
+        for length in lengths:
+            notes.append(Note(start,length,60));start+=length
+        layout=ScoreLayout(song(notes))
+        self.assertEqual([(g['start'],len(g['units'])) for g in layout.tuplet_groups],
+                         [(0,3),(960,4),(1920,3)])
+
     def test_beat_split_source_keeps_one_logical_group_above_the_real_tie(self):
         for style in STYLES:
             for duration,starts in ((320,(800,960,1120,1440)),(640,(800,960,1440,1920,2080))):

@@ -2,7 +2,8 @@
 import copy,os,unittest
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from unittest.mock import patch
-from PySide6.QtCore import Qt,QPoint,QPointF
+from PySide6.QtCore import Qt,QPoint,QPointF,QEvent
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication,QMessageBox
 from lingfeng.music.model import Project, Chord, Note, Measure, Context, PPQ, PATTERNS
@@ -135,9 +136,13 @@ class InterfaceTests(unittest.TestCase):
 
     def test_chord_lane_hover_and_pattern_availability(self):
         lane=self.r.lane;c=self.w.project.chords[1];c.recognized=True;self.w.refresh();APP.processEvents()
-        point=QPoint(round(lane.x_at(c.start+100)),25);QTest.mouseMove(lane,point);self.assertIn('和弦音',lane.toolTip())
+        self.r.ensure_tick(c.start+100);self.w.harmony_window.activateWindow();APP.processEvents()
+        point=QPoint(round(lane.x_at(c.start+100)),25)
+        event=QMouseEvent(QEvent.Type.MouseMove,QPointF(point),QPointF(lane.mapToGlobal(point)),
+                          Qt.MouseButton.NoButton,Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier)
+        APP.sendEvent(lane,event);self.assertIn('和弦音',lane.toolTip())
         menu=lane.context_menu(point);items={a.text():a for a in menu.pattern_menu.actions()}
-        self.assertFalse(items['低音 + 和弦'].isEnabled());self.assertTrue(items['上行琶音'].isEnabled())
+        self.assertFalse(items['Bass + chord'].isEnabled());self.assertTrue(items['Ascending arpeggio'].isEnabled())
         dialog=ChordDialog(c,self.w.project);self.assertFalse(dialog.pattern.model().item(dialog.pattern.findData('bass_chord')).isEnabled());dialog.deleteLater()
 
     def test_all_title_buttons_use_same_painter_and_restore_state(self):

@@ -12,7 +12,7 @@ from lingfeng.platform.help_content import (
 )
 
 class HelpDialog(QDialog):
-    def __init__(self,parent=None,about=False):
+    def __init__(self,parent=None,about=False,*,topic=None):
         super().__init__(parent);self.setWindowTitle(tr('关于伶风') if about else tr('伶风帮助'));self.resize(880,640);self.setMinimumSize(580,420)
         root=QVBoxLayout(self);self.search=QLineEdit();self.search.setPlaceholderText(tr('搜索中英文标题与正文…'));root.addWidget(self.search)
         self.category=QComboBox();self.category.addItem(tr('全部分类'),-1)
@@ -33,13 +33,16 @@ class HelpDialog(QDialog):
             self.list.addItem(title);self.list.item(index).setToolTip(self.category.itemText(self.page_categories[index]+1))
         self.results=QLabel();root.addWidget(self.results)
         self.list.currentRowChanged.connect(self.show_page);self.search.textChanged.connect(self.filter_pages);self.category.currentIndexChanged.connect(lambda:self.filter_pages(self.search.text()))
-        self.list.setCurrentRow(len(self.pages)-1 if about else 0);self.filter_pages('')
+        start=next((i for i,t in enumerate(TOPICS) if t[0]==topic),0)
+        if topic is not None:self.category.setCurrentIndex(self.category.findData(self.page_categories[start]))
+        self.list.setCurrentRow(len(self.pages)-1 if about else start);self.filter_pages('')
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Close);buttons.rejected.connect(self.reject);root.addWidget(buttons)
     def filter_pages(self,text):
-        query=text.strip().casefold();category=self.category.currentData();visible=[]
+        terms=text.casefold().split();category=self.category.currentData();visible=[]
         for i in range(len(self.pages)):
             group=self.page_categories[i];labels=' '.join(HELP_CATEGORIES[group][:2]).casefold()
-            show=(category==-1 or group==category) and query in (self.search_text[i]+' '+labels)
+            haystack=self.search_text[i]+' '+labels
+            show=(category==-1 or group==category) and all(term in haystack for term in terms)
             self.list.item(i).setHidden(not show)
             if show:visible.append(i)
         self.results.setText(tr('{0} 个帮助主题',len(visible)))

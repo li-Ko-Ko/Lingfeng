@@ -1,5 +1,5 @@
 """Read Standard MIDI Files and map source tracks to editable project music."""
-from dataclasses import dataclass,field
+from dataclasses import dataclass,field,replace
 from collections import defaultdict,deque
 from bisect import bisect_left,bisect_right
 from pathlib import Path
@@ -13,6 +13,7 @@ class MidiTrack:
     name:str
     notes:list=field(default_factory=list)
     end:int=0
+    percussion:bool=False
 
 
 @dataclass
@@ -32,6 +33,9 @@ class MidiData:
                  ('melody',('melody','旋律')))
         unnamed=[]
         for i in usable:
+            if self.tracks[i].percussion:
+                mapping.setdefault('drums',[]).append(i)
+                continue
             label=self.tracks[i].name.casefold().strip()
             for role,words in aliases:
                 if (role=='instrument' and label=='ins') or any(word in label for word in words):
@@ -49,13 +53,13 @@ def read_midi(path):
     if header<6 or header+8>len(data):raise ValueError('MIDI 文件头不完整。')
     kind,count,division=struct.unpack('>HHH',data[8:14])
     if kind not in (0,1) or division==0 or division&0x8000:raise ValueError('仅支持基于 PPQ 的 MIDI Type 0／1 文件。')
-    pos=8+header;tracks=[];tempos={};meters={};total=0
+    pos=8+header;tracks=[];percussion_tracks=[];tempos={};meters={};total=0
     def tick(value):return (value*PPQ+division//2)//division
     for index in range(count):
         if pos+8>len(data) or data[pos:pos+4]!=b'MTrk':raise ValueError('MIDI 音轨数据不完整。')
         size=int.from_bytes(data[pos+4:pos+8],'big');pos+=8;end=pos+size
         if end>len(data):raise ValueError('MIDI 音轨数据不完整。')
-        track=MidiTrack(f'Track {index+1}');active=defaultdict(deque);clock=0;running=None;lyrics={}
+        track=MidiTrack(f'Track {index+1}');drums=[];active=defaultdict(deque);clock=0;running=None;lyrics={}
         def byte():
             nonlocal pos
             if pos>=end:raise ValueError('MIDI 事件不完整。')
@@ -69,7 +73,8 @@ def read_midi(path):
         def finish(key,stop):
             if not active[key]:return
             start,velocity=active[key].popleft();a,b=tick(start),tick(stop)
-            if b>a:track.notes.append(Note(a,b-a,key[1],velocity))
+            if key[0]==9:drums.append(Note(a,max(1,b-a),key[1],velocity))
+            elif b>a:track.notes.append(Note(a,b-a,key[1],velocity))
         while pos<end:
             clock+=vlq();status=byte()
             if status<128:
@@ -102,9 +107,17 @@ def read_midi(path):
         track.end=max(tick(clock),max((n.end for n in track.notes),default=0))
         for n in track.notes:
             if n.start in lyrics:n.lyric=lyrics.pop(n.start)
-        total+=len(track.notes)
+        total+=len(track.notes)+len(drums)
         if total>100000:raise ValueError('MIDI 音符数量过多。')
+        if drums:
+            drum_end=max(track.end,max(n.end for n in drums))
+            if track.notes:
+                # Preserve original SMF track indices, including Type 0 files.
+                percussion_tracks.append(MidiTrack(track.name+' · GM 10',drums,drum_end,True))
+            else:
+                track.notes=drums;track.end=drum_end;track.percussion=True
         tracks.append(track);pos=end
+    tracks.extend(percussion_tracks)
     if not any(t.notes for t in tracks):raise ValueError('MIDI 文件没有可导入的音符。')
     return MidiData(tracks,sorted(tempos.items()),sorted((t,*v) for t,v in meters.items()))
 
@@ -150,15 +163,64 @@ def _mapped_notes(data,indices,quantization):
     return sorted((note for row in rows.values() for note in row),key=lambda n:(n.start,n.pitch))
 
 
+def _write_drum_notes(project, notes, start, end):
+    """Recognize complete cycles and keep the performed hits, gates and velocities."""
+    from lingfeng.music.drums import DrumBlock, DrumHit, outside_interval, recognize_pattern
+    from lingfeng.music.drum_styles import CLAVE_METERS
+    starts=project.starts
+    bars=defaultdict(dict)
+    for note in notes:
+        bar=bisect_right(starts,note.start)-1
+        hit=DrumHit(note.start-starts[bar],note.pitch,note.velocity,note.duration)
+        key=(hit.start,hit.pitch)
+        previous=bars[bar].get(key)
+        if previous is None or hit.velocity>previous.velocity:bars[bar][key]=hit
+    blocks=outside_interval(project,project.drum_blocks,start,end)
+    lengths=defaultdict(set)
+    for signature in CLAVE_METERS:lengths[signature].add(2)
+    for pattern in project.drum_patterns:
+        if pattern.bars>1:lengths[pattern.numerator,pattern.denominator].add(pattern.bars)
+    bar=bisect_right(starts,start)-1
+    while bar<len(project.measures) and starts[bar]<end:
+        a,b=starts[bar:bar+2]
+        measure=project.measures[bar]
+        hits=sorted(bars[bar].values(),key=lambda h:(h.start,h.pitch))
+        name=None
+        count=1
+        signature=measure.numerator,measure.denominator
+        for size in sorted(lengths[signature],reverse=True):
+            finish=bar+size
+            if finish>len(project.measures) or starts[finish-1]>=end:continue
+            if any((m.numerator,m.denominator)!=signature for m in project.measures[bar+1:finish]):continue
+            cycle=[replace(h,start=h.start+(index-bar)*measure.ticks) for index in range(bar,finish)
+                   for h in bars[index].values()]
+            name=recognize_pattern(project,a,cycle,bars=size)
+            if name:
+                hits=sorted(cycle,key=lambda h:(h.start,h.pitch))
+                count=size
+                b=starts[finish]
+                break
+        if hits and not name:name=recognize_pattern(project,a,hits,bars=1)
+        block_start=max(start,a)
+        if hits:blocks.append(DrumBlock(block_start,min(end,b)-block_start,name or 'custom',hits=hits,bars=count))
+        bar+=count
+    project.drum_blocks=sorted(blocks,key=lambda block:block.start)
+
+
 def project_from_midi(data,mapping,*,import_meter=False,meter=(4,4),quantization=None,context=None,import_tempo=False):
     """Create music at tick zero for the shared insert-at-bar operation."""
     tracks={};length=0
-    for role in ('melody','instrument','chords'):
+    for role in ('melody','instrument','chords','drums'):
         indices=tuple(mapping.get(role,()))
         if any(type(i) is not int or not 0<=i<len(data.tracks) or not data.tracks[i].notes for i in indices):
             raise ValueError('请选择包含音符的 MIDI 音轨。')
         indices=sorted(set(indices))
-        notes=_mapped_notes(data,indices,quantization)
+        if role=='drums':
+            notes=data.notes_for(indices)
+            if notes and quantization:
+                from lingfeng.music.quantization import quantize_notes
+                notes=quantize_notes(notes,**quantization)
+        else:notes=_mapped_notes(data,indices,quantization)
         length=max(length,data.end_for(indices),max((note.end for note in notes),default=0))
         tracks[role]=notes
     if not any(tracks.values()):raise ValueError('请选择包含音符的 MIDI 音轨。')
@@ -179,6 +241,7 @@ def project_from_midi(data,mapping,*,import_meter=False,meter=(4,4),quantization
                 chord.notes.append(Note(a-chord.start,b-a,note.pitch,note.velocity,id=note.id+'@'+chord.id,event_id=note.id))
                 index+=1
         project.rescan_harmony()
+    if tracks['drums']:_write_drum_notes(project,tracks['drums'],0,end)
     project.validate()
     return project
 
@@ -215,6 +278,11 @@ def _meters(project,data,start,end):
         measures.append(Measure(n,d,section));t=stop
         if len(measures)>1000:raise ValueError('导入后超过 1000 小节。')
     project.measures=measures
+    from lingfeng.music.drums import conform_meter
+    def previous_ticks(index,tick):
+        bar=min(len(old)-2,bisect_right(old,tick)-1)
+        return old[bar+1]-old[bar]
+    project.drum_blocks=conform_meter(project,project.drum_blocks,previous_ticks)
     last=project.contexts[-1]
     if project.end>last.end:project.contexts.append(Context(last.end,project.end,last.tonic,last.mode))
     # Bar-index layout directives no longer refer to the same measures.
@@ -226,10 +294,10 @@ def apply_midi(project,data,indices,target,start,overwrite_meter=False,overwrite
     """Caller uses a transaction; note positions in the other track never shift."""
     indices=sorted(set(indices));notes=data.notes_for(indices);length=data.end_for(indices)
     if not notes or not length:raise ValueError('请选择包含音符的 MIDI 音轨。')
-    if any(not 21<=n.pitch<=108 for n in notes):raise ValueError('选中音轨含 88 键范围之外的音符，请先在 DAW 中调整音域或选择其它音轨。')
+    if target!='drums' and any(not 21<=n.pitch<=108 for n in notes):raise ValueError('选中音轨含 88 键范围之外的音符，请先在 DAW 中调整音域或选择其它音轨。')
     from lingfeng.engraving.lyrics import detach, edit_lyric_track
     track=int(target=='instrument')
-    edit_lyric_track(project,track,detach)
+    if target!='drums':edit_lyric_track(project,track,detach)
     for n in notes:n.lyric=''
     if quantization:
         from lingfeng.music.quantization import quantize_notes
@@ -242,6 +310,14 @@ def apply_midi(project,data,indices,target,start,overwrite_meter=False,overwrite
         bpm=round(data.tempos[0][1]) if data.tempos else 120
         if not 20<=bpm<=300:raise ValueError('MIDI 速度超出 20–300 BPM 范围。')
         project.bpm=bpm
+    if target=='drums':
+        for n in notes:n.start+=start
+        _write_drum_notes(project,notes,start,end)
+        if overwrite_meter:
+            from lingfeng.music.meter import splice_chords
+            splice_chords(project,0,0)
+        project.validate()
+        return start,end
     merged=[]
     for n in sorted(notes,key=lambda n:(n.start,n.pitch)):
         # Preserve rearticulation, including slightly overlapping legato notes.

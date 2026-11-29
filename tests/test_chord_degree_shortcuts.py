@@ -24,6 +24,8 @@ APP = QApplication.instance() or QApplication([])
 
 class ChordDegreeShortcutTests(unittest.TestCase):
     def test_all_modes_and_degrees_form_complete_chords_in_short_regions(self):
+        self.addCleanup(chord_preferences.set_relative_major, chord_preferences.relative_major_enabled())
+        chord_preferences.set_relative_major(False)
         for mode, scale in MODES.items():
             for degree in range(1, 8):
                 for size in (3, 4):
@@ -68,7 +70,7 @@ class ChordDegreeShortcutTests(unittest.TestCase):
         QTest.keyClick(lane, Qt.Key.Key_2, Qt.KeyboardModifier.ControlModifier)
         self.assertEqual(w.project.to_dict(), before)
         QTest.keyClick(lane, Qt.Key.Key_2)
-        self.assertEqual([c.name for c in w.project.chords[:2]], ['Dm', 'Gdim'])
+        self.assertEqual([c.name for c in w.project.chords[:2]], ['Dm', 'A#m'])
         self.assertEqual(lane.editor.selected_chords, ids)
         self.assertEqual(len(w.undo_history), 1)
         w.undo()
@@ -87,7 +89,7 @@ class ChordDegreeShortcutTests(unittest.TestCase):
 
         lane.setFocus()
         QTest.keyClick(lane, Qt.Key.Key_2, Qt.KeyboardModifier.KeypadModifier)
-        self.assertEqual([c.name for c in w.project.chords[:2]], ['Dm7', 'Gm7b5'])
+        self.assertEqual([c.name for c in w.project.chords[:2]], ['Dm7', 'A#m7'])
         self.assertEqual(w.project.chords[0].pattern, 'quarters')
         self.assertEqual(w.project.chords[0].velocity, 85)
         self.assertEqual(w.project.chords[2].id, p.chords[2].id)

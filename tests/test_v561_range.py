@@ -160,17 +160,19 @@ class RangeViewSynchronizationTests(unittest.TestCase):
 
     def test_docked_rolls_share_range_and_floating_range_stays_independent_even_with_time_sync(self):
         window = self.window
+        window.switch_workspace('score')
+        window.show_score_panel('harmony')
         window.roll.set_pitch_range(48, 72)
         self.assertEqual(window.harmony_window.roll.pitch_range, (48, 72))
         self.assertEqual(window.roll.pitches, window.harmony_window.roll.pitches)
         self.assertEqual(window.harmony_window.view_controls.range.currentIndex(), 2)
-        window.harmony_window.setFloating(True)
+        window.toggle_score_panel_floating('harmony')
         QTest.qWait(40)
         window.harmony_window.sync.setChecked(True)
         window.harmony_window.roll.set_pitch_range(60, 84)
         self.assertEqual(window.roll.pitch_range, (48, 72))
         self.assertEqual(window.harmony_window.roll.pitch_range, (60, 84))
-        window.harmony_window.setFloating(False)
+        window.toggle_score_panel_floating('harmony')
         QTest.qWait(40)
         self.assertEqual(window.harmony_window.roll.pitch_range, (48, 72))
 

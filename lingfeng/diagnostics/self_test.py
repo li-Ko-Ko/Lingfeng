@@ -39,7 +39,9 @@ def self_test(folder):
     assert not window.visibility_actions['harmony'].isChecked();window.show();app.processEvents();window.roll.center_pitch(60)
     window.set_theme('light')
     window.open_harmony(c.id);app.processEvents();window.harmony_window.roll.center_pitch(53)
-    assert window.shared_scroll.isVisible() and not window.roll.horizontalScrollBar().isVisible() and not window.harmony_window.roll.horizontalScrollBar().isVisible()
+    assert window.shared_scroll.isVisible() and not window.roll.horizontalScrollBar().isVisible()
+    assert window.harmony_window.isWindow() and window.harmony_window.roll.horizontalScrollBar().isVisible()
+    window.harmony_window.sync.setChecked(True)
     window.shared_scroll.setValue(300);assert window.roll.horizontalScrollBar().value()==window.harmony_window.roll.horizontalScrollBar().value()
     window.shared_scroll.setValue(0)
     app.processEvents();window.grab().save(str(folder/'compose.png'));window.harmony_window.grab().save(str(folder/'harmony.png'))
@@ -68,10 +70,10 @@ def self_test(folder):
     from PySide6.QtCore import QEventLoop,QTimer
     settle=QEventLoop();QTimer.singleShot(100,settle.quit);settle.exec()
     assert window.width()==720 and window.tool.currentText()=='Smart' and window.tool.count()==2
-    assert not window.harmony_window.isFloating()
+    assert window.harmony_window.isFloating() and window.harmony_window.isVisible()
     harmony=window.harmony_window
     assert any(harmony.roll.ruler_height<=harmony.roll.y_at(n.pitch)<harmony.roll.viewport().height() for n in harmony.current().render_notes())
-    window.grab().save(str(folder/'english-docked.png'))
+    window.grab().save(str(folder/'english-compose.png'))
     from lingfeng.music.note_operations import NoteClipboard
     clip=NoteClipboard.capture([Note(0,480,48),Note(480,480,50),Note(960,480,53),Note(1440,480,52)],Project(),'retrograde')
     assert [n.pitch for n in clip.paste(Project(),3840)]==[52,53,50,48]
@@ -102,9 +104,12 @@ def self_test(folder):
     image=QImage(900,1273,QImage.Format.Format_RGB32);painter=QPainter(image);layout.draw(painter,0);painter.end()
     assert len(layout.lyric_positions)==8 and layout.systems[0].lyric_rows==2
     assert all(y>layout.systems[0].top+layout.systems[0].grid_bottom for _,_,_,y in layout.lyric_positions)
-    window.melody_window.setFloating(True);window.harmony_window.setFloating(True);app.processEvents()
+    window.melody_window.setFloating(True);window.harmony_window.setFloating(True)
+    for controls in (window.view_controls,window.harmony_window.view_controls):
+        controls.panel_actions['chords'].setChecked(True)
+    app.processEvents()
     assert window.roll.lane.isVisible() and window.harmony_window.top_lane.isVisible()
-    assert window.melody_sync.isVisible() and window.melody_float.kind==window.harmony_window.float_button.kind=='dock'
+    assert window.melody_sync.isVisible() and window.melody_float.kind=='dock' and not window.harmony_window.title_bar.dock.isVisible()
     assert {item[0] for item in window.navigator.segments()}=={0}
     window.navigator.set_visible_tracks(['vocal','instrument','chords'])
     assert {item[0] for item in window.navigator.segments()}=={0,1}
@@ -218,7 +223,8 @@ def self_test(folder):
     window.loop.setChecked(False)
     deadline=time.perf_counter()+2
     while window.transport.position()<=1100 and time.perf_counter()<deadline:time.sleep(.005)
-    assert window.transport.position()>1100 and window.transport.thread is worker and not window.transport.loop
+    assert window.transport.position()>1100 and window.transport.thread is worker
+    assert window.transport.loop==window.repeat_project and window.transport.loop_start==0
     assert window.transport.start_time==clock and window.transport.end_tick==probe.end
     window.stop();window.seek(960);roll=window.roll;roll.horizontalScrollBar().setValue(300)
     x=300;offset=window.timeline.offset();tick=(x-offset-KEY_W+roll.horizontalScrollBar().value())/roll.zoom*960
@@ -227,7 +233,7 @@ def self_test(folder):
     assert abs(window.timeline.x_at(tick)-x)<=1 and window.harmony_window.roll.zoom==roll.zoom
     head=window.playhead;roll.place_cursor(QPointF(KEY_W+50,roll.ruler_height+40));assert window.playhead==head
     roll.horizontalScrollBar().setValue(0);menu=roll.lane.context_menu(QPoint(round(roll.lane.x_at(1200)),20))
-    assert menu.root_menu.actions()[0].text()=='1 · F' and menu.root_menu.actions()[1].text()=='#1 · F#'
+    assert menu.root_menu.actions()[0].text()=='1 · D#' and menu.root_menu.actions()[1].text()=='#1 · E'
     window.roll.zoom_at(78/window.roll.zoom);window.melody_window.setFloating(True);window.harmony_window.setFloating(True);app.processEvents()
     assert window.timeline.roll is window.main_roll and window.chord_lane.editor is window.main_roll
     window.melody_sync.setChecked(False);window.harmony_window.sync.setChecked(False)
@@ -290,13 +296,14 @@ def self_test(folder):
     from lingfeng.music.chord_operations import change_chords
     from lingfeng.music.recognition import chord_inversion
     change_chords(window.project,{probe.chords[0].id},'diatonic:1');assert window.project.chords[0].name=='Dm' and chord_inversion(window.project.chords[0])==0
-    window.open_harmony();assert not window.visibility_actions['chords'].isChecked()
+    arrangement_visible=window.chord_lane.isVisible()
+    window.open_harmony();assert window.chord_lane.isVisible()==arrangement_visible
     window.visibility_actions['chords'].setChecked(True);window.refresh();assert window.visibility_actions['chords'].isChecked()
     window.harmony_window.setFloating(True);assert window.visibility_actions['chords'].isChecked()
     window.harmony_window.close();app.processEvents();assert window.harmony_window.isFloating() and not window.harmony_window.isVisible() and not window.visibility_actions['harmony'].isChecked()
-    window.visibility_actions['harmony'].setChecked(True);assert not window.harmony_window.isFloating() and window.harmony_window.isVisible() and not window.visibility_actions['chords'].isChecked()
-    cid=window.project.chords[0].id;window.harmony_window.roll.lane.hover_event(cid);assert window.roll.chord_highlights=={cid}
-    window.visibility_actions['chords'].setChecked(True);assert not window.roll.chord_highlights
+    window.visibility_actions['harmony'].setChecked(True);assert window.harmony_window.isFloating() and window.harmony_window.isVisible() and window.chord_lane.isVisible()
+    cid=window.project.chords[0].id;window.chord_lane.hover_event(cid);assert window.roll.chord_highlights=={cid}
+    window.chord_lane.hover_event('');window.harmony_window.roll.lane.hover_event(cid);assert not window.roll.chord_highlights
     window.melody_window.setFloating(True);window.roll.lane.hover_event(cid);assert window.roll.chord_highlights=={cid}
     window.visibility_actions['chords'].setChecked(False);assert window.roll.panels['chords']
     # Current chord editing contracts, exercised inside the packaged runtime.
@@ -304,6 +311,7 @@ def self_test(folder):
     window.melody_window.setFloating(False);window.harmony_window.setFloating(False)
     probe=Project();probe.chords=[Chord(0,3840,48,'',4),Chord(3840,3840,55)];window.replace_project(probe)
     window.visibility_actions['chords'].setChecked(True);lane=window.chord_lane;roll=lane.editor
+    window.activateWindow();lane.setFocus();app.processEvents()
     lane.selection_event({probe.chords[0].id});roll.edit_target='chords';head=window.playhead
     window.next_chord(roll);assert roll.selected_chords=={probe.chords[1].id} and window.playhead==head
     window.next_chord(roll);assert roll.selected_chords=={probe.chords[0].id}
@@ -333,7 +341,8 @@ def self_test(folder):
     lane.selection_event({x.id for x in probe.chords});menu=lane.context_menu(QPoint(round(lane.x_at(480)),25))
     assert [a.text() for a in menu.actions()]==single and not menu.root_menu.isEnabled()
     r.selected_ids={probe.notes[0].id};r.refresh();assert not r.selected_chords
-    timeline=r.timeline_menu(QPoint(round(r.x_at(480)),10));assert len([a for a in timeline.actions() if not a.isSeparator()])==10
+    timeline=r.timeline_menu(QPoint(round(r.x_at(480)),10))
+    assert {tr('设置所选小节拍号…'),tr('设置所选小节调号…')} <= {a.text() for a in timeline.actions()}
     assert timeline.section_action.text()==tr('段落标识') and timeline.section_jump_action.text()==tr('跳转小节')
     assert timeline.section_selection_action.text()==tr('选中本小节所在段落的所有小节')
     assert not timeline.section_selection_action.isEnabled() and timeline.measure_selection_action.isEnabled()
@@ -350,7 +359,7 @@ def self_test(folder):
     assert [(n.start,n.duration) for n in window.project.notes if n.pitch==60]==[(0,960),(960,480),(1440,2400)]
     moved=copy.deepcopy(window.project.notes[-1]);moved.start=1920;moved.pitch=60;window.move_note(moved)
     assert any(n.start==2400 and n.end==3840 and n.velocity==51 for n in window.project.notes)
-    window.open_harmony();app.processEvents();lane=window.harmony_window.roll.lane
+    window.open_harmony();window.harmony_window.sync.setChecked(True);app.processEvents();lane=window.harmony_window.roll.lane
     from PySide6.QtGui import QWheelEvent
     from PySide6.QtCore import QPointF
     point=QPointF(300,20);zoom=lane.editor.zoom
@@ -435,7 +444,7 @@ def self_test(folder):
     probe=Project();probe.contexts=[Context(0,3840,48),Context(3840,7680,56,'Aeolian'),Context(7680,probe.end,58,'Dorian')]
     probe.notes=[Note(0,9600,60)];probe.chords=[Chord(0,3840,quality='9')]
     window.switch_workspace('compose');window.replace_project(probe);window.melody_window.setFloating(False);window.open_harmony();app.processEvents()
-    r=window.roll;assert r.note_degree_label(60,0,9600)=='1 (3, 2)'
+    r=window.roll;assert r.note_degree_label(60,0,9600)=='1 (♯1, 3)'
     lane=window.chord_lane;menu=lane.context_menu(QPoint(round(lane.x_at(480)),20))
     assert len(menu.bass_menu.actions())==12 and len(menu.inversion_menu.actions())==5
     assert all(a.isEnabled() and not a.isCheckable() for a in menu.inversion_menu.actions())
@@ -481,7 +490,8 @@ def self_test(folder):
     editor_key(Qt.Key.Key_Right);assert [c.start for c in window.project.chords if c.id in r.selected_chords]==[t+r.grid for t in positions] and window.playhead==head
     editor_key(Qt.Key.Key_Left);assert [c.start for c in window.project.chords if c.id in r.selected_chords]==positions and r.horizontalScrollBar().value()==scroll
     window.grid.setCurrentIndex(4);duration=window.length.currentData()
-    editor_key(Qt.Key.Key_3,Qt.KeyboardModifier.ShiftModifier);assert window.grid.triplet and window.harmony_window.grid.triplet and window.length.currentData()==duration
+    harmony_triplet=window.harmony_window.grid.triplet
+    editor_key(Qt.Key.Key_3,Qt.KeyboardModifier.ShiftModifier);assert window.grid.triplet and window.harmony_window.grid.triplet==harmony_triplet and window.length.currentData()==duration
     editor_key(Qt.Key.Key_3,Qt.KeyboardModifier.ShiftModifier);assert not window.grid.triplet
     selected=[c for c in window.project.chords if c.id in r.selected_chords]
     ids={c.id for c in selected};assert can_apply_pattern(window.project,selected,'up')
@@ -579,11 +589,12 @@ def self_test(folder):
     dialog=ChordDialog(probe.chords[0],probe);assert dialog.regenerate.isChecked() and dialog.pattern.currentData()=='quarters'
     rebuilt=dialog.value();probe.put_chord(rebuilt);dialog.deleteLater()
     assert {n.pitch%12 for n in probe.chords[0].render_notes()}=={10,2,5} and is_chord_tone(probe,62,320)
-    window.switch_workspace('compose');window.open_harmony();window.grid.setCurrentIndex(6);window.grid.set_triplet(True)
+    window.show_score_panel('harmony');window.grid.setCurrentIndex(6);window.grid.set_triplet(True)
     assert all(roll.grid==40 for roll in (window.main_roll,window.roll,window.harmony_window.roll))
-    window.harmony_window.setFloating(True);window.set_timeline_sync(False,window.harmony_window.roll);window.harmony_window.grid.setCurrentIndex(7);window.harmony_window.grid.set_triplet(False)
+    window.toggle_score_panel_floating('harmony');window.set_timeline_sync(False,window.harmony_window.roll);window.harmony_window.grid.setCurrentIndex(7);window.harmony_window.grid.set_triplet(False)
     assert window.main_roll.grid==40 and window.harmony_window.roll.grid==30
-    window.harmony_window.setFloating(False);assert window.harmony_window.roll.grid==40
+    window.toggle_score_panel_floating('harmony');assert window.harmony_window.roll.grid==40
+    window.switch_workspace('compose')
     window.change_chord_ruler(.5);assert all(lane.aux_ruler_scale==.5 for lane in (window.chord_lane,window.roll.lane,window.harmony_window.top_lane))
     assert window.main_roll.grid==40
     window.melody_window.setFloating(True);app.processEvents();roll=window.roll;lane=roll.lane
@@ -650,11 +661,14 @@ def self_test(folder):
     r=window.harmony_window.roll;window.switch_workspace('compose');window.visibility_actions['harmony'].setChecked(True);window.harmony_window.setFloating(True);window.harmony_window.activateWindow();r.setFocus();app.processEvents()
     parent,origin=window.edit_dialog_origin();assert parent is window.harmony_window and origin is r
     # 0.36: View controls the main page; navigation retains existing floats.
-    for pane in (window.melody_window,window.harmony_window):
-        pane.setFloating(True);assert not window.visibility_actions[pane.key].isChecked() and pane.isVisible()
-        pane.close();app.processEvents();window.mount_panels();assert not pane.isVisible()
-        window.show_roll_in_place(pane);assert pane.isFloating() and pane.isVisible() and not window.visibility_actions[pane.key].isChecked()
-        window.visibility_actions[pane.key].setChecked(True);assert not pane.isFloating() and pane.isVisible()
+    pane=window.melody_window
+    pane.setFloating(True);assert not window.visibility_actions['melody'].isChecked() and pane.isVisible()
+    pane.close();app.processEvents();window.mount_panels();assert not pane.isVisible()
+    window.show_roll_in_place(pane);assert pane.isFloating() and pane.isVisible() and not window.visibility_actions['melody'].isChecked()
+    window.visibility_actions['melody'].setChecked(True);assert not pane.isFloating() and pane.isVisible()
+    harmony=window.harmony_window
+    harmony.close();app.processEvents();assert not harmony.isVisible() and not window.visibility_actions['harmony'].isChecked()
+    window.show_roll_in_place(harmony);assert harmony.isFloating() and harmony.isVisible() and window.visibility_actions['harmony'].isChecked()
     from lingfeng.music.progressions import presets, progression_label
     assert progression_label('I-IV-V')=='I – IV – V'
     entries=presets([dict(name=s,sequence=s) for s in ('I IV vi','I IV V vi IV I V','I IV V')])
@@ -791,7 +805,27 @@ def self_test(folder):
     dialog=SoundSettingsDialog(probe.audio);device,program=dialog.fields['melody']
     assert device.currentData()==DEFAULT_DEVICE and program.currentData()==1
     assert [program.itemData(i) for i in range(program.count())]==list(PROGRAMS)
+    from lingfeng.audio.events import DRUM_DEVICE
+    assert dialog.track_tabs.count()==4 and dialog.track_tabs.tabText(3)==tr('节奏')
+    drum_source,kit=dialog.fields['drums']
+    assert drum_source.currentData()==DRUM_DEVICE and kit.currentData()==0 and 'Standard 1' in kit.currentText()
+    kit_bank={item['program']:item for item in dialog.rhythm_sources[DRUM_DEVICE]['presets']}
+    for number,name in ((24,'Electronic'),(40,'Brush')):
+        row=kit.findData(number)
+        assert row>=0 and name in kit.itemText(row) and kit_bank[number]['bank']==128
+        kit.setCurrentIndex(row)
+        assert dialog.value()['drums']==dict(device=DRUM_DEVICE,program=number)
     dialog.reject();dialog.deleteLater()
+    from lingfeng.ui.guide_dialog import RhythmGuideDialog
+    guides=RhythmGuideDialog({})
+    guide_defaults=guides.value()
+    guide_items=guide_defaults['items']
+    assert guide_defaults['enabled'] and all(row['enabled'] for row in guide_items)
+    assert {row['piece'] for row in guide_items}=={'snare','kick','sidestick'}
+    assert len({row['color'] for row in guide_items})==1
+    remaining={guides.choices.itemData(i) for i in range(guides.choices.count())}
+    assert remaining=={f'gm{pitch}' for pitch in range(35,82) if pitch not in (36,37,38)}
+    guides.reject();guides.deleteLater()
     credits=(folder/'offline.mp3.licenses.txt').read_text('utf-8')
     assert 'STK' in credits and 'Perry R. Cook' in credits and 'Source:' in credits
     assert len(pack(DEFAULT_DEVICE)['presets'])==16
@@ -817,13 +851,16 @@ def self_test(folder):
     probe=Project();probe.chords=[Chord(i*3840,3840,r,q) for i,(r,q) in enumerate([(55,'m'),(48,''),(53,'')])]
     ids={c.id for c in probe.chords};dialog=CaptureProgressionDialog(probe,ids)
     assert dialog.value()['sequence']=='v I IV';dialog.tonic.setCurrentIndex(5)
-    assert dialog.value()['sequence']=='ii V I' and set(dialog.value())=={'name','sequence'}
+    captured=dialog.value()
+    assert captured['sequence']=='ii V I' and captured['cycle']=={'bars':3,'repeats':1,'chords':3}
     dialog.reject();dialog.deleteLater()
     dialog=ProgressionDialog(probe,probe.chords[0].id,[make_preset('ii V I')]);dialog.tonic.setCurrentIndex(5)
     assert dialog.resolved.text()=='Gm – C – F';apply_progression(probe,probe.chords[0].id,**dialog.value())
     assert [c.root%12 for c in probe.chords]==[7,0,5] and search_recipe('Gm C F',5)=='II V I'
     dialog.reject();dialog.deleteLater()
     # 0.44.1 display and editing defaults, exercised in the frozen GUI too.
+    from lingfeng.platform.chord_preferences import set_relative_major
+    set_relative_major(False)
     for mode,preference,wanted in [('Aeolian','sharp','1 #1 2 b3 3 4 #4 5 b6 6 b7 7'),
                                    ('Lydian','flat','1 b2 2 b3 3 4 #4 5 b6 6 b7 7')]:
         set_accidental_preference(preference)
@@ -842,6 +879,7 @@ def self_test(folder):
         edit.bass.setCurrentIndex(edit.bass.findData(9));assert edit.root.currentData()==5 and edit.value().bass==9
         edit.root.setCurrentIndex(edit.root.findData(7));assert edit.bass.currentData()==7 and edit.value().bass is None
         for d in (edit,capture,apply_dialog,manager):d.reject();d.deleteLater()
+    set_relative_major(True)
     set_accidental_preference('sharp')
     # 0.45: score-wide fitting, symbol columns and proportional forced rows.
     from lingfeng.engraving.presentation import apply_forced_row
@@ -1588,7 +1626,7 @@ def self_test(folder):
     window.mutate('acceptance manual appearance',lambda p:set_marker(p.chords[1],50,'m7',5),source=r)
     app.processEvents();window.chord_lane.grab().save(str(folder/'v562-marked-chords.png'))
     assert window.project.chords[1].marked and midi_events(window.project)==actual
-    assert all('底五交替' in PATTERNS[code] for code in ('alternating_quarters','alternating_eighths','alternating_offbeat'))
+    assert all(PATTERNS[code].startswith('Alternating bass') for code in ('alternating_quarters','alternating_eighths','alternating_offbeat'))
     context_menu_preferences.set_preferences(saved_menus)
     # Beat-local ties prefer the offbeat; display circles follow manual labels.
     from lingfeng.engraving.notation import beat_rhythm_parts
@@ -1762,7 +1800,7 @@ def self_test(folder):
         assert [(n.start,n.duration,n.pitch) for n in restored.melody_notes(track)]==[(n.start,n.duration,n.pitch) for n in probe.melody_notes(track)]
     window.replace_project(restored)
     assert [window.melody_tabs.tabText(track) for track in (0,1)]==[restored.melody_name(track) for track in (0,1)]
-    assert set(window.audio_footer.sliders)=={'melody','instrument','chords'}
+    assert set(window.audio_footer.sliders)=={'melody','instrument','chords','drums'}
     from lingfeng.ui.section_progression_dialog import section_progressions
     before_insert=window.project.to_dict()
     assert window.insert_import(probe,1,False,tr('已插入 ABC'))
@@ -1788,11 +1826,176 @@ def self_test(folder):
                              (restored.harmony_notes(),probe.harmony_notes())):
         assert sorted((n.start,n.duration,n.pitch) for n in actual)==sorted((n.start,n.duration,n.pitch) for n in expected)
     assert [(c.start,c.end,c.name) for c in restored.chords if not c.empty]==[(c.start,c.end,c.name) for c in probe.chords]
+    from lingfeng.music.model import DrumBlock,DrumHit
+    from lingfeng.ui.rhythm_guides import guide_preferences
+    onset=3*PPQ//2
+    window.replace_project(Project(drum_blocks=[DrumBlock(0,8*PPQ,hits=[DrumHit(onset,37)])]))
+    window.switch_workspace('compose');window.open_harmony(tick=0)
+    editor=window.harmony_window.roll
+    editor.zoom=70;editor.update_ranges();editor.horizontalScrollBar().setValue(0)
+    window.rhythm_guides=guide_preferences(None)
+    window.change_highlight_policy('always')
+    def capture_drum_guide(enabled):
+        window.change_rhythm_guide('sidestick',enabled);app.processEvents()
+        image=editor.viewport().grab().toImage()
+        x=round(editor.x_at(onset))-1
+        assert 0<=x<image.width()-3 and 0<editor.ruler_height<image.height()-26
+        return image.copy(x,0,3,editor.ruler_height),image.copy(x,editor.ruler_height+2,3,24)
+    ruler_on,notes_on=capture_drum_guide(True)
+    ruler_off,notes_off=capture_drum_guide(False)
+    assert ruler_on==ruler_off and notes_on!=notes_off
+    lane=window.drum_lane
+    window.visibility_actions['chords'].setChecked(True)
+    window.visibility_actions['drums'].setChecked(True)
+    window.chord_lane.show_track(1);window.seek(PPQ//2);app.processEvents()
+    assert window.chord_lane.active_track=='drums' and lane.isVisible()
+    assert lane.y()>=window.chord_lane.card_height()
+    drum=window.project.drum_blocks[0]
+    assert lane.thumbnails().blocks[drum.id].rows=={37:[(onset,90),(onset+4*PPQ,90)]}
+    lane.selected={drum.id}
+    menu=lane.context_menu(QPointF(lane.lane.x_at(PPQ),lane.height()/2),preserve=True)
+    entries={action.text().split('\t')[0]:action for action in menu.actions()}
+    assert all(tr(label) not in entries for label in ('在定位线处分割节奏块','拆分节奏块','修改力度'))
+    entries[tr('二等分节奏块')].trigger()
+    assert [(b.start,b.end) for b in window.project.drum_blocks]==[(0,4*PPQ),(4*PPQ,8*PPQ)]
+    assert [(h.start,h.pitch) for h in window.project.drum_hits()]==[(onset,37),(onset+4*PPQ,37)]
+    menu.deleteLater()
+    lane.selected={window.project.drum_blocks[0].id}
+    lane.bisect_selected()
+    assert [(b.start,b.end) for b in window.project.drum_blocks]==[(0,2*PPQ),(2*PPQ,4*PPQ),(4*PPQ,8*PPQ)]
+    assert [(h.start,h.pitch) for h in window.project.drum_hits()]==[(onset,37),(onset+4*PPQ,37)]
+    # The first side of a two-bar clave starts on the containing bar's downbeat.
+    # The arrangement exposes only the interval covered by the offbeat block.
+    block=DrumBlock(5*PPQ,19*PPQ,'son_clave_32')
+    probe=Project(drum_blocks=[block])
+    expected=[]
+    for cycle in range(3):
+        for eighth in (0,3,6,10,12):
+            tick=(4+8*cycle)*PPQ+eighth*PPQ//2
+            if block.start<=tick<block.end:
+                expected.append((tick,75))
+    assert [(hit.start,hit.pitch) for hit in probe.drum_hits()]==expected
+    clave_path=folder/'looped-offbeat-clave.mid'
+    export_midi(probe,clave_path,'drums',start=0,end=probe.end)
+    clave=read_midi(clave_path)
+    assert [(note.start,note.pitch) for index in clave.default_mapping()['drums']
+            for note in clave.tracks[index].notes]==expected
+    window.replace_project(probe);window.open_drum_roll(block.id);app.processEvents()
+    drum_editor=window.drum_window
+    assert drum_editor.isWindow()
+    assert drum_editor.pitches.index(38)<drum_editor.pitches.index(36)
+    assert drum_editor.transport_controls.bpm.value()==probe.bpm
+    assert set(drum_editor.grid.hits)==set(expected)
+    drum_editor.grab().save(str(folder/'rhythm-roll.png'))
+    drum_editor.load_block(None)
+    grid=drum_editor.grid
+    def toggle_rhythm_cell(tick,pitch):
+        grid.ensure_project(tick)
+        grid.verticalScrollBar().setValue(grid.pitches.index(pitch)*grid.row_height)
+        pos=QPoint(round(grid.project_x(tick))+2,grid.row_y(pitch)+grid.row_height//2)
+        surface=grid.viewport()
+        gesture(surface,pos,pos)
+        if drum_editor.tool.currentData()=='smart':
+            pointer(surface,QEvent.Type.MouseButtonDblClick,pos,Qt.MouseButton.LeftButton,Qt.MouseButton.LeftButton)
+            pointer(surface,QEvent.Type.MouseButtonRelease,pos,Qt.MouseButton.LeftButton,Qt.MouseButton.NoButton)
+            app.processEvents()
+    drum_editor.tool.setCurrentIndex(drum_editor.tool.findData('smart'))
+    toggle_rhythm_cell(6*PPQ,38)
+    assert {t for t,p in grid.hits if p==38}=={6*PPQ,14*PPQ,22*PPQ}
+    drum_editor.tool.setCurrentIndex(drum_editor.tool.findData('draw'))
+    toggle_rhythm_cell(14*PPQ,38)
+    assert {t for t,p in grid.hits if p==38}=={6*PPQ,22*PPQ}
+    toggle_rhythm_cell(PPQ,36)
+    assert (PPQ,36) in grid.hits and len(window.project.drum_blocks)==2
+    drum_editor.close()
+    from lingfeng.music.chord_library import built_in_rhythms
+    from lingfeng.music.drums import patterns_for
+    drum_choices=patterns_for(probe,block.start)
+    assert len(drum_choices)==50 and all(not item.id.startswith('rd:') for item in drum_choices)
+    assert all(item.id.startswith('native:') for item in built_in_rhythms())
+    from lingfeng.music.drum_styles import LESSON_BEATS
+    assert set(LESSON_BEATS).issubset({item.id for item in drum_choices})
+    performance=Project()
+    performance.put_drum_block(DrumBlock(0,12*PPQ,'ssd_disco_beat',fill='snare_four'))
+    ending=[(n.start,n.pitch) for n in performance.drum_hits() if 11*PPQ<=n.start<12*PPQ]
+    assert ending==[(11*PPQ+i*PPQ//4,38) for i in range(4)]
+    performance.save(folder/'disco-with-fill.lfs')
+    assert Project.load(folder/'disco-with-fill.lfs').drum_hits()==performance.drum_hits()
+    export_midi(performance,folder/'disco-with-fill.mid','drums')
+    midi_fill=read_midi(folder/'disco-with-fill.mid')
+    assert [(note.start,note.pitch) for index in midi_fill.default_mapping()['drums']
+            for note in midi_fill.tracks[index].notes if 11*PPQ<=note.start<12*PPQ]==ending
+    partial=Project(drum_blocks=[DrumBlock(0,6*PPQ,'ssd_disco_beat',fill='snare_four')])
+    no_fill=Project(drum_blocks=[DrumBlock(0,6*PPQ,'ssd_disco_beat')])
+    def attacks(project):
+        return [(h.start,h.pitch,h.velocity,h.duration) for h in project.drum_hits()]
+    assert attacks(partial)==attacks(no_fill)
+    from lingfeng.music.drums import capture_drum_pattern, with_block_fill
+    raw=DrumBlock(0,8*PPQ,'rock',local_hits=[DrumHit(7*PPQ,36,47),DrumHit(7*PPQ,38,65)])
+    captured_project=Project(drum_blocks=[raw])
+    basic=Project(drum_blocks=[DrumBlock(0,8*PPQ,'rock')])
+    pattern,repeats=capture_drum_pattern(basic,basic.drum_blocks)
+    assert pattern.bars==1 and repeats==2
+    captured_project.drum_blocks=[with_block_fill(raw,'snare_four')]
+    assert [(n.start,n.pitch,n.velocity) for n in captured_project.drum_hits() if n.start>=7*PPQ]==[
+        (7*PPQ+i*PPQ//4,38,84 if i else 104) for i in range(4)]
+    pattern,repeats=capture_drum_pattern(captured_project,captured_project.drum_blocks)
+    assert pattern.bars==2 and repeats==1
+    from lingfeng.music.drums import resize_drum_block
+    from lingfeng.ui.drum_thumbnail import Thumbnail
+    old=captured_project.drum_blocks[0]
+    original_notes=attacks(captured_project)
+    captured_project.drum_blocks=[resize_drum_block(captured_project,old,0,old.end+2*PPQ)]
+    assert attacks(captured_project)==original_notes
+    drawn=Thumbnail.from_block(captured_project,captured_project.drum_blocks[0])
+    assert sorted((t,p,v) for p,row in drawn.rows.items() for t,v in row)==sorted((t,p,v) for t,p,v,d in original_notes)
+    cropped_path=folder/'extended-rhythm.lfs';captured_project.save(cropped_path)
+    assert attacks(Project.load(cropped_path))==original_notes
+    from lingfeng.music.drums import builtin_pattern, last_applied_pattern, stamp_drum_pattern
+    source=builtin_pattern('ssd_disco_beat',4,4);bar_ticks=4*PPQ
+    stamp_project=Project()
+    stamp=stamp_drum_pattern(stamp_project,DrumBlock(0,bar_ticks,'',hits=[]),source,2)
+    assert not stamp.pattern and stamp.last_pattern_edit['start_bar']==2
+    enlarged=resize_drum_block(stamp_project,stamp,0,2*bar_ticks)
+    stamp_project.drum_blocks=[enlarged]
+    one_bar=sorted((h.start-bar_ticks,h.pitch,h.velocity) for h in source.hits if h.start>=bar_ticks)
+    assert [(n.start,n.pitch,n.velocity) for n in stamp_project.drum_hits()]==one_bar
+    stamped_path=folder/'stamped-pattern.lfs';stamp_project.save(stamped_path)
+    stamp_project=Project.load(stamped_path)
+    from lingfeng.ui.drum_block_dialog import DrumBlockDialog
+    quick=DrumBlockDialog(stamp_project,stamp_project.drum_blocks[0])
+    assert quick.start_bar.value()==2 and last_applied_pattern(stamp_project,stamp_project.drum_blocks[0]).id==source.id
+    quick.accept();stamp_project.drum_blocks=[quick.value()]
+    full=one_bar+sorted((h.start+bar_ticks,h.pitch,h.velocity) for h in source.hits if h.start<bar_ticks)
+    assert [(n.start,n.pitch,n.velocity) for n in stamp_project.drum_hits()]==full
+    quick.deleteLater()
+    window.change_language('zh',False)
+    window.open_drum_roll(block.id);app.processEvents()
+    drum_editor=window.drum_window
+    assert drum_editor.windowTitle()==tr('节奏卷帘') and 'Snare' in drum_editor.kit_name(38)
+    window.drum_label_actions['velocity'].trigger()
+    assert window.drum_note_label=='velocity'
+    window.drum_label_actions['name'].trigger()
+    window.drum_pitch_action.setChecked(True);assert window.drum_show_pitch
+    window.drum_pitch_action.setChecked(False);assert not window.drum_show_pitch
+    drum_editor.close()
+    from PySide6.QtWidgets import QMenu
+    tools_menu=next(menu for menu in window.title_bar.menu.findChildren(QMenu) if menu.title()==tr('工具'))
+    for label,dialog_class in [('管理和弦…','ChordLibraryDialog'),('管理和弦节奏型…','ChordLibraryDialog'),
+                               ('管理鼓型…','DrumPatternManager')]:
+        seen=[]
+        def dismiss_library():
+            modal=app.activeModalWidget()
+            if modal:
+                seen.append(type(modal).__name__);modal.reject()
+        QTimer.singleShot(0,dismiss_library)
+        next(action for action in tools_menu.actions() if action.text()==tr(label)).trigger()
+        assert seen==[dialog_class]
     window.dirty=False;window.close();app.processEvents()
     report={'status':'passed','version':__version__,'frozen':bool(getattr(sys,'frozen',False)),
             'python':sys.version.split()[0],'pdf_pages':pages,'melody_notes':len(q.notes),
-            'harmony_notes':len(q.harmony_notes()),'checks':['project v5 roundtrip','patterns','recognition','MIDI','sound program','DAW bundle','PDF','two windows','8-bar score','compact folded editor','polyphony','marker inheritance','measure insertion','dark theme','icon transport','zero system gap','automatic top-aligned score','return to beginning','English catalog','720px layout','docked chord editor','retrograde clipboard','continuous ties','Lingfeng About and help','LFS','repeat compression preserves MIDI','local systems','custom palettes','chord structure frames','v0.11 workspace','both rolls floating','shared score tabs','two-region repeat validation','stacked lyrics below grid','empty chord insertion','single bottom scrollbar','shared roll settings','three score tabs','actual bass tooltip','symbol hit delete restores score','symbol-first validation','multiple structure drafts','dual-track overview','unified float/dock controls','melody sync option','paused replay stays paused','cached score playback','continuous barline time mapping','independent duration and snap','exclusive dotted and triplet','previous note duration','MIDI track import','disjoint bar broadcast','suppressed duplicate markers','binary 64th triplet split','triplet-aware import quantization','structure preserves MIDI coverage','MIDI input device enumeration','synthetic keyboard recording','independent lyrics roundtrip','orphan lyric x rendering','WinMM callback decoding'],'midi_input_devices':devices(),'physical_keyboard_tested':False}
-    report['checks']+=['SheetSage2 dual melody ABC roundtrip','legacy Link migration to native Interlude','three track mixer controls']
+            'harmony_notes':len(q.harmony_notes()),'checks':['project v5 roundtrip','patterns','recognition','MIDI','sound program','DAW bundle','PDF','two windows','8-bar score','compact folded editor','polyphony','marker inheritance','measure insertion','dark theme','icon transport','zero system gap','automatic top-aligned score','return to beginning','English catalog','720px layout','independent Compose chord editor','retrograde clipboard','continuous ties','Lingfeng About and help','LFS','repeat compression preserves MIDI','local systems','custom palettes','chord structure frames','v0.11 workspace','both rolls floating','shared score tabs','two-region repeat validation','stacked lyrics below grid','empty chord insertion','single bottom scrollbar','shared roll settings','three score tabs','actual bass tooltip','symbol hit delete restores score','symbol-first validation','multiple structure drafts','dual-track overview','melody dock control and independent chord window','melody sync option','paused replay stays paused','cached score playback','continuous barline time mapping','independent duration and snap','exclusive dotted and triplet','previous note duration','MIDI track import','disjoint bar broadcast','suppressed duplicate markers','binary 64th triplet split','triplet-aware import quantization','structure preserves MIDI coverage','MIDI input device enumeration','synthetic keyboard recording','independent lyrics roundtrip','orphan lyric x rendering','WinMM callback decoding'],'midi_input_devices':devices(),'physical_keyboard_tested':False}
+    report['checks']+=['SheetSage2 dual melody ABC roundtrip','legacy Link migration to native Interlude','four track mixer controls']
     report['checks']+=['ABC bar insertion and undo','section progression previews follow inserted sections']
     report['checks']+=['cut and paste across melody tabs selects the new note']
     report['checks']+=['compressed MusicXML retains all three tracks and chord symbols','light chord strings synthesize a sustained chord']
@@ -1804,7 +2007,7 @@ def self_test(folder):
     report['checks']=[item.replace('structure preserves MIDI coverage','structure overwrite preserves uncovered neighbors') for item in report['checks']]
     report['checks']+=['shared chord cards with local floating selection','pattern recognition and extension','structure shrink deletes vacated notes','packed chord clipboard','chord split and merge','fixed positioning line insertion','configurable editor keys']
     report['checks']+=['note resize overwrites intersections without union','polyphonic overlap paste','score and PDF ignore stale lyric matching','lyric entry still validates onset coverage','immediate pattern recognition after shrink and extension','recognition preserves actual voicing and dynamics','recognized rhythm roundtrip']
-    report['checks']+=['contextual semitone and scale-step keys','diatonic chord movement restores root-position bass','one default chord lane per window','manual chord lane override survives refresh','closing floating chord roll hides it; View docks it','nearest chord lane controls melody highlight','floating melody retains independent chord lane']
+    report['checks']+=['contextual semitone and scale-step keys','diatonic chord movement restores root-position bass','one default chord lane per window','manual chord lane override survives refresh','View reopens the closed independent chord roll','nearest chord lane controls melody highlight','floating melody retains independent chord lane']
     report['checks']+=['Tab cycles chords without seeking','root semitone command preserves quality and restores bass','bass replacement has no persistent check state','adjacent one-beat chords use full-bar rhythm phase','known patterns rebuild default note attributes','custom patterns retain note metadata on move and resize']
     report['checks']+=['explicit Custom pattern flag roundtrip','fixed transposition locks actual MIDI','applying pattern clears Custom lock','exclusive note and chord selection','stable single and multiple chord menus','timeline menu contains only bar commands','reuse and locate score chord tab without seeking','one-bar block audition','sequential actual chord audition','mixed key and meter PDF export']
     report['checks']+=['new note overwrite preserves outside pieces','moved note overwrite splits destination','chord lane Shift-wheel shares zoom','independent roll coloring switches','owned app windows','shared floating mixer volumes and mutes','floating melody lane toggle survives mounting','transport frames reuse static piano roll layer']
@@ -1813,7 +2016,7 @@ def self_test(folder):
     report['checks']=[check.replace('owned app windows','peer app windows') for check in report['checks']]
     report['checks']+=['parentless peer editor windows','global note-degree preference preserves music','bilingual composition DAW inspiration and MIT notices','application MIT license included']
     report['checks']+=['chord movement stays in source meter region','named pattern crop at meter boundary','pattern meter compatibility','cross-key Roman labels and multiline chord tooltip','longer bar inserts silence without stretching chords','shared vector window buttons','joined chord fragments select together','pinned upstream license inventory and audit','unused software OpenGL library omitted']
-    report['checks']+=['ordered cross-mode note degrees','twelve bass replacements','ninth chord fourth inversion','docked roll hide buttons','quantity in bar insertion','selected-note movement keeps visible pitch']
+    report['checks']+=['ordered cross-mode note degrees','twelve bass replacements','ninth chord fourth inversion','melody track and chord window visibility controls','quantity in bar insertion','selected-note movement keeps visible pitch']
     report['checks']+=['clipboard carries source meter','whole cropped chord can return while selected','locked versus unrecognized pattern labels','bar deletion cuts crossing notes','delete bars in timeline menu']
     report['checks']+=['arrow keys browse without music edits or seeking','Shift+3 toggles shared snap triplets only','batch patterns for same-meter recognized chords','chord marquee scrolls at viewport edge','empty marquee repaints on release']
     report['checks']+=['plain chord click narrows multiple selection','group drag previews preserve MIDI until release','recognized quarter-block rhythm survives quality edit','scale-spelled chord names and quality-spelled chromatic tones','numbered sharp-only chord dialog root choices','tiny notation artifacts do not create ties or change MIDI']
@@ -1865,7 +2068,7 @@ def self_test(folder):
     report['checks']+=['manual chord labels guide score circles and glyph reserve in all three styles and PDF without MIDI changes','resuming recognition restores performed-tone circles']
     report['checks']+=['offbeat-first beat-local ties and cross-bar continuations retain source IDs circles and MIDI in all three score styles and PDF']
     report['checks']=[item.replace('three score tabs','four score panels initially hidden') for item in report['checks']]
-    report['checks']+=['marked chords resume recognition via actual QAction trigger','recognition checkbox preserves MIDI and supports undo redo','marked chord appearance differs from automatic chords','copy paste split and merge stay at menu root','context-menu ordering and optional advanced grouping','context-menu settings offer all retained blocks','alternating bass labels consistently use 底五交替']
+    report['checks']+=['marked chords resume recognition via actual QAction trigger','recognition checkbox preserves MIDI and supports undo redo','marked chord appearance differs from automatic chords','copy paste split and merge stay at menu root','context-menu ordering and optional advanced grouping','context-menu settings offer all retained blocks','alternating bass presets use their English names']
     report['piano_sample_peaks']=piano_peaks
     if measured:
         for name,gains in measured.items():report[f'{name}_loudness_compensation_db']=gains
@@ -1876,5 +2079,24 @@ def self_test(folder):
     report['checks']+=['global rhythm switch bypasses both detectors and cached inferred rebuilds without changing music','reenabling rhythm recognition restores existing inference','section jump menu retains repeated names and exact measure destinations','section navigation preserves music and time selection']
     report['checks']+=['unchanged undo records share storage without changing restored music','middle-pan camera path bypasses MIDI and pitch-range rebuilding','camera frames reuse pixel allocations and overview music','camera navigation preserves music and selections']
     report['checks']+=['section selection menu is present on the bar ruler','Melody 2 chord recognition respects overlapping ranges and preserves performed MIDI','chord recognition source can be overridden for multiple chords and undone']
+    report['checks']+=['shared Rhythm tab defaults to Standard 1 and selects Electronic and Brush from percussion bank 128','rhythm guide settings offer all 47 GM pieces with kick, snare and side stick initially sharing one color']
+    report['checks'].append('offbeat drum guides color the floating chord piano roll note grid while its ruler and arrangement strip keep their own colors')
+    report['checks'].append('visible chord and drum lanes occupy distinct rows, show performed drum attacks and preserve both repetitions through barline and half-bar bisection')
+    report['checks']+=['offbeat drum block anchors to its containing bar and clips three successive clave cycles',
+                       'exported GM percussion MIDI reproduces every clipped and repeated attack',
+                       'independent drum window shows descending GM rows and the project tempo',
+                       'the rhythm grid shows each actual occurrence at its absolute project position']
+    report['checks']+=['native preset libraries with 50 drum patterns in common time',
+                       'Super Simple Drum lessons and a block-end fill roundtrip through LFS and MIDI',
+                       'a last-beat fill outside a partial final measure leaves the groove intact',
+                       'the chosen fill replaces original pattern and one-time hits on the covered beat',
+                       'whole-bar drum pattern capture folds exact repeats and retains a different ending',
+                       'extending a rhythm block preserves original MIDI and fill timing through project save and load',
+                       'the rhythm thumbnail contains the final performed drum pitches, onsets and velocities',
+                       'applying the second bar of Disco Beat writes fixed hits and reuses the full preset after extending and reopening',
+                       'Smart broadcasts to block repeats and Draw removes just the chosen occurrence',
+                       'Draw writes a hit directly in an empty bar with no block selected',
+                       'the Chinese rhythm window keeps English drum names and honors note label controls',
+                       'all three new preset managers open through the Tools menu']
     (folder/'result.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     return 0

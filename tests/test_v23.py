@@ -81,6 +81,7 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual([(n.start,n.duration,n.velocity) for n in h.notes if n.start>=1680],[(1680,480,99),(2160,1680,72)])
 
     def test_shift_wheel_on_all_three_surfaces_has_identical_anchor_and_sync(self):
+        self.w.harmony_window.sync.setChecked(True)
         w=self.w;w.open_harmony();APP.processEvents()
         for surface in (w.roll.viewport(),w.timeline,w.chord_lane,w.harmony_window.roll.lane):
             r=w.roll if surface is w.roll.viewport() else surface.roll if surface is w.timeline else surface.editor
@@ -104,7 +105,8 @@ class InterfaceTests(unittest.TestCase):
             self.assertLess(transport.y(),roll.y())
             pane.resize(620,580);APP.processEvents()
             self.assertGreaterEqual(transport.play.x(),0);self.assertLessEqual(transport.bpm.geometry().right(),transport.width())
-        w.harmony_window.setFloating(False);self.assertEqual(w.harmony_window.windowType(),Qt.WindowType.Widget)
+        w.harmony_window.setFloating(False);self.assertEqual(w.harmony_window.windowType(),Qt.WindowType.Window)
+        w.switch_workspace('score');w.show_score_panel('harmony');self.assertEqual(w.harmony_window.windowType(),Qt.WindowType.Widget)
 
     def test_all_volume_and_mute_controls_sync_without_stopping_and_survive_language(self):
         w=self.w;initial={role:w.project.volume_for(role) for role in ('melody','instrument','chords')}

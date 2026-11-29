@@ -8,11 +8,15 @@ DEFAULT_VOLUMES = {'melody': 100, 'chords': 76, 'instrument': 84}
 MIN_SOURCE_GAIN_DB = -24
 MAX_SOURCE_GAIN_DB = 24
 INSTRUMENT_CHANNEL = 6
+DRUM_CHANNEL = 9
+DRUM_AUDITION_CHANNEL = 10
+DRUM_DEVICE = 'synth:generaluser-gs-drums'
 ROUTED_CHANNELS = {'melody': (0, 2, 4), 'chords': (1, 3, 5), 'instrument': (INSTRUMENT_CHANNEL, 7, 8)}
-PLAYBACK_CHANNELS = tuple(channels[0] for channels in ROUTED_CHANNELS.values())
+PLAYBACK_CHANNELS = tuple(channels[0] for channels in ROUTED_CHANNELS.values()) + (DRUM_CHANNEL,)
 AUDITION_CHANNELS = {role: channels[1] for role, channels in ROUTED_CHANNELS.items()}
+AUDITION_CHANNELS['drums'] = DRUM_AUDITION_CHANNEL
 MONITOR_CHANNELS = {role: channels[2] for role, channels in ROUTED_CHANNELS.items()}
-PREVIEW_CHANNELS = tuple(channel for channels in ROUTED_CHANNELS.values() for channel in channels[1:])
+PREVIEW_CHANNELS = tuple(channel for channels in ROUTED_CHANNELS.values() for channel in channels[1:]) + (DRUM_AUDITION_CHANNEL,)
 
 
 def source_gain_db(spec):
@@ -25,7 +29,7 @@ def source_gain_db(spec):
 
 def complete_track_values(values):
     """Carry forward the shared melody setting in projects with two roles."""
-    if isinstance(values, dict) and values.keys() == {'melody', 'chords'}:
+    if isinstance(values, dict) and {'melody', 'chords'} <= values.keys() and 'instrument' not in values:
         return {**values, 'instrument': copy(values['melody'])}
     return values
 
@@ -56,6 +60,6 @@ def window_events(events, start, end):
             break
         if tick == start and not on:
             active.pop((channel, pitch), None)
-    result = [(start, 1, ch, pitch, vel) for (ch, pitch), vel in active.items()]
+    result = [(start, 1, ch, pitch, vel) for (ch, pitch), vel in active.items() if ch != DRUM_CHANNEL]
     result.extend(e for e in events if start <= e[0] < end)
     return sorted(result)

@@ -83,11 +83,11 @@ class EditorHistoryTests(unittest.TestCase):
         self.key(self.w.roll,Qt.Key.Key_Y);self.assertIs(APP.activeWindow(),self.w.melody_window)
         self.key(self.w.roll,Qt.Key.Key_Y);self.assertIs(APP.activeWindow(),self.w.harmony_window)
 
-    def test_undo_reveals_hidden_editor_in_current_dock_location(self):
+    def test_undo_reveals_hidden_chord_window(self):
         self.edit('harmony');w=self.w;w.harmony_window.setFloating(False)
         w.visibility_actions['harmony'].setChecked(False);self.focus('melody');self.key(w.roll,Qt.Key.Key_Z)
-        self.assertFalse(w.harmony_window.isFloating());self.assertTrue(w.visibility_actions['harmony'].isChecked())
-        self.assertIs(APP.activeWindow(),w);self.assertIs(w.active_roll(),w.harmony_window.roll)
+        self.assertTrue(w.harmony_window.isFloating());self.assertTrue(w.visibility_actions['harmony'].isChecked())
+        self.assertIs(APP.activeWindow(),w.harmony_window);self.assertIs(w.active_roll(),w.harmony_window.roll)
 
     def test_undo_switches_back_from_score_to_compose_window(self):
         self.edit('harmony');w=self.w;w.switch_workspace('score');w.activateWindow();w.score_view.canvas.setFocus();APP.processEvents()
@@ -149,8 +149,8 @@ class EditorHistoryTests(unittest.TestCase):
             else:self.assertNotIn('free from mystique',text)
             dialog.deleteLater()
 
-    def test_main_toolbar_retains_last_docked_harmony_target(self):
-        w=self.w;w.melody_window.setFloating(False);w.harmony_window.setFloating(False)
+    def test_main_toolbar_retains_docked_score_harmony_target(self):
+        w=self.w;w.switch_workspace('score');w.open_score_roll('chords',0)
         w.activateWindow();r=w.harmony_window.roll;r.setFocus();APP.processEvents();self.select(r)
         w.play_button.setFocus();APP.processEvents();self.key(w.play_button,Qt.Key.Key_C)
         self.assertEqual(w.note_clipboard.paste(w.project,0)[0].pitch,48)

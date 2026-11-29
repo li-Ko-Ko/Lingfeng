@@ -8,8 +8,18 @@ def grid_points(project, step, bars=0):
 
 
 def grid_bucket(project, tick, step, bars=0):
-    points=grid_points(project,step,bars);i=max(0,min(len(points)-2,bisect_right(points,tick)-1))
-    return points[i:i+2]
+    return grid_cell(project.starts,tick,step,bars)
+
+
+def grid_cell(starts,tick,step,bars=0):
+    tick=max(0,min(starts[-1]-1,tick))
+    row=bisect_right(starts,tick)-1
+    if bars:
+        first=row//bars*bars
+        return [starts[first],starts[min(first+bars,len(starts)-1)]]
+    step=max(1,step)
+    left=starts[row]+(tick-starts[row])//step*step
+    return [left,min(left+step,starts[row+1])]
 
 
 def snap_time(project,tick,step,bars=0):

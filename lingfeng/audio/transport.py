@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, Signal, QTimer
 from lingfeng.music.model import PPQ
 from lingfeng.audio.midi import event_list
 from lingfeng.audio.playback import ProcessRouter, ProcessRouter as _ProcessRouter
-from lingfeng.audio.events import (AUDITION_CHANNELS, DEFAULT_VOLUMES, MONITOR_CHANNELS,
+from lingfeng.audio.events import (AUDITION_CHANNELS, DEFAULT_VOLUMES, DRUM_CHANNEL, DRUM_AUDITION_CHANNEL, DRUM_DEVICE, MONITOR_CHANNELS,
                                    PLAYBACK_CHANNELS, PREVIEW_CHANNELS, ROUTED_CHANNELS,
                                    TRACK_ROLES, complete_track_values, silence_channels, source_gain_db, window_events)
 
@@ -39,9 +39,11 @@ class Transport(QObject):
         self.finished.connect(self._finished)
         self.audition_generations={};self.audition_notes={};self.audition_holds={}
 
-    def open(self):
+    def open(self,*,drums=False):
         if self.synth is None:
-            self.synth = self.router_opener(self.settings) if self.router_opener else ProcessRouter(self.settings)
+            settings=dict(self.settings) if drums else self.settings
+            if drums:settings.setdefault('drums',dict(device=DRUM_DEVICE,program=0))
+            self.synth = self.router_opener(settings) if self.router_opener else ProcessRouter(settings)
             self._volume_signature=None
             self.set_volumes(self.volumes)
 
@@ -49,7 +51,7 @@ class Transport(QObject):
         settings=complete_track_values(settings)
         if settings==self.settings:return
         previous=complete_track_values(self.settings)
-        if all(settings[k]['device']==previous[k]['device'] for k in TRACK_ROLES):
+        if settings.get('drums')==previous.get('drums') and all(settings[k]['device']==previous[k]['device'] for k in TRACK_ROLES):
             try:
                 if self.synth:
                     from lingfeng.audio.soundbanks import is_synth_source
@@ -77,6 +79,8 @@ class Transport(QObject):
             if signature==getattr(self,'_volume_signature',None):return
             for key,channels in ROUTED_CHANNELS.items():
                 for channel in channels:self.synth.send(0xB0|channel,7,self.volumes[key])
+            for channel in (DRUM_CHANNEL,DRUM_AUDITION_CHANNEL):
+                self.synth.send(0xB0|channel,7,self.volumes.get('drums',100))
             self._volume_signature=signature
 
     def audition(self,pitches,harmony=False,allow_during_playback=False,*,role=None):
@@ -86,7 +90,7 @@ class Transport(QObject):
     def begin_audition(self,pitches,harmony=False,allow_during_playback=True,*,role=None):
         if self.playing and not allow_during_playback:return
         try:
-            self.cancel_auditions();self.open();ch=AUDITION_CHANNELS[role or ('chords' if harmony else 'melody')]
+            self.cancel_auditions();self.open(drums=role=='drums');ch=AUDITION_CHANNELS[role or ('chords' if harmony else 'melody')]
             self.audition_generations[ch]=self.audition_generations.get(ch,0)+1
             self._audition_off(ch,self.audition_notes.get(ch,[]))
             self.audition_notes[ch]=sorted(set(pitches))
@@ -106,25 +110,37 @@ class Transport(QObject):
 
     def begin_chords_audition(self,chords,bpm):
         """Preview selected regions consecutively, in their timeline order."""
+        self._audition_regions(chords,bpm,'chords',lambda chord:chord.render_notes())
+
+    def audition_drum_blocks(self,project,selected_blocks):
+        """Play the selected slices with their original bar phase and dynamics."""
+        from lingfeng.music.drums import render_hits
+        self._audition_regions(selected_blocks,project.bpm,'drums',lambda block:render_hits(project,[block]))
+        self.end_audition(role='drums')
+
+    def _audition_regions(self,regions,bpm,role,notes_for):
         self.cancel_auditions()
+        if not regions:return
         try:
-            self.open();ch=3;generation=self.audition_generations[ch]
+            if role=='drums':self.open(drums=True)
+            else:self.open()
+            ch=AUDITION_CHANNELS[role];generation=self.audition_generations[ch]
             self.audition_notes[ch]=[]
-            self.audition_holds[ch]=[time.monotonic(),sum(c.duration for c in chords)*60/(bpm*PPQ),True]
+            self.audition_holds[ch]=[time.monotonic(),sum(c.duration for c in regions)*60/(bpm*PPQ),True]
             events=[];offset=0
-            for chord in sorted(chords,key=lambda c:c.start):
-                for note in chord.render_notes():
-                    events.extend(((offset+note.start-chord.start,1,note.pitch,note.velocity),(offset+note.end-chord.start,0,note.pitch,0)))
-                offset+=chord.duration
+            for region in sorted(regions,key=lambda c:c.start):
+                for note in notes_for(region):
+                    events.extend(((offset+note.start-region.start,1,note.pitch,note.velocity),(offset+note.end-region.start,0,note.pitch,0)))
+                offset+=region.duration
             counts={}
             def dispatch(on,pitch,velocity):
                 if self.audition_generations.get(ch)!=generation or ch not in self.audition_notes or not self.synth:return
                 counts[pitch]=max(0,counts.get(pitch,0)+(1 if on else -1))
                 if on:
-                    self.synth.send(0x93,pitch,velocity)
+                    self.synth.send(0x90|ch,pitch,velocity)
                     if pitch not in self.audition_notes[ch]:self.audition_notes[ch].append(pitch)
                 elif not counts[pitch]:
-                    self.synth.send(0x83,pitch)
+                    self.synth.send(0x80|ch,pitch)
                     if pitch in self.audition_notes[ch]:self.audition_notes[ch].remove(pitch)
             for tick,on,pitch,velocity in sorted(events):
                 ms=round(tick*60000/(bpm*PPQ))
@@ -165,12 +181,12 @@ class Transport(QObject):
     def play(self, project, start=0, end=None, loop=False, melody=True, harmony=True,volumes=None,loop_start=None):
         self.stop()
         self.configure(project.audio)
-        self.set_volumes(project.volumes if volumes is None else volumes)
-        self.open()
+        self.set_volumes(dict(project.volumes,drums=project.drum_volume) if volumes is None else volumes)
+        self.open(drums=bool(project.drum_blocks))
         self.cancel.clear()
         self.wake.clear();self.pending_revision=None
         self.start_tick, self.end_tick = start, end or project.end
-        self.end_follows_project=not loop and (end is None or end==project.end)
+        self.end_follows_project=end is None or (not loop and end==project.end)
         self.seconds_per_tick = 60 / project.bpm / PPQ
         self.loop, self.playing = loop, True
         all_events = event_list(project, melody, harmony)
@@ -217,12 +233,13 @@ class Transport(QObject):
     def set_loop(self,project,enabled,start=0,end=None):
         """Update the current schedule in place; disabling continues to song end."""
         if not self.playing:return
-        end=project.end if end is None else min(project.end,end)
+        whole_project=end is None
+        end=project.end if whole_project else min(project.end,end)
         start=max(0,min(start,end-1))
         # Never jump backwards just because Loop was checked after its end.
-        enabled=bool(enabled) and self.position()<end
-        self.requested_bounds=(enabled,start if enabled else 0,end if enabled else None)
-        self.end_follows_project=not enabled
+        enabled=bool(enabled) and (whole_project or self.position()<end)
+        self.end_follows_project=whole_project or not enabled
+        self.requested_bounds=(enabled,start if enabled else 0,None if self.end_follows_project else end)
         self.revise(project)
 
     @staticmethod

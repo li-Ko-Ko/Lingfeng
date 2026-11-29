@@ -100,6 +100,14 @@ class DialogTests(unittest.TestCase):
         d.store_entry(make_preset('IV iv I','changed'),index);self.assertIn(make_preset('IV iv I','changed'),d.value())
         d.search.setText('changed');d.remove_entry();self.assertEqual(d.table.rowCount(),0)
         d.search.clear();self.assertFalse(d.remove_button.isEnabled());d.reject();self.assertEqual(values,before)
+    def test_user_tags_survive_normalization_and_filter_the_existing_root_search(self):
+        entry=make_preset('I V vi IV','Chorus',['Pop','Verse','Pop'])
+        values=presets([entry,make_preset('I V IV','Bridge')])
+        d=self.keep(ProgressionManagerDialog(values))
+        d.tags.actions_by_tag['pop'].trigger();d.search.setText('I-IV')
+        self.assertEqual(d.table.rowCount(),1)
+        self.assertEqual(d.table.item(0,0).text(),'Chorus')
+        self.assertEqual(d.value()[d.current_index()]['tags'],['Pop','Verse'])
     def test_add_and_edit_buttons_share_entry_dialog(self):
         d=self.keep(ProgressionManagerDialog([make_preset('I V')]))
         new=make_preset('IV iv I','custom')
@@ -116,7 +124,7 @@ class DialogTests(unittest.TestCase):
         p.contexts=[Context(0,p.end,53,'Ionian')];d.tonic.setCurrentIndex(d.tonic.findData(5));d.refresh();self.assertEqual(d.resolved.text(),'Bb – Bbm – F')
     def test_capture_uses_optional_name_form_and_retains_cancel(self):
         with patch.object(MainWindow,'save_preferences'):
-            w=MainWindow(Project());w.timer.stop();w.autosave.stop();w.project.chords=[Chord(0,960,53),Chord(960,960,53,'m'),Chord(1920,960,48)]
+            w=MainWindow(Project());w.timer.stop();w.autosave.stop();w.project.chords=[Chord(0,960,53),Chord(960,960,53,'m'),Chord(1920,1920,48)]
             ids={c.id for c in w.project.chords};before=copy.deepcopy(w.progression_presets)
             with patch.object(ProgressionEntryDialog,'exec',return_value=QDialog.DialogCode.Rejected):w.capture_progression(ids)
             self.assertEqual(w.progression_presets,before)

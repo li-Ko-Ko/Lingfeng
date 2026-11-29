@@ -50,18 +50,21 @@ class SourceBundleTests(unittest.TestCase):
         self.assertFalse(any('legacy' in name or '__pycache__' in name or 'development' in name or 'sfz-sources' in name for name in names))
         self.assertFalse(set(names)&set(policy.PRIVATE_SOURCE_FILES))
         self.assertNotIn('scripts/private_notes.py',names);self.assertNotIn('docs/private_notes.md',names)
-        self.assertTrue(set(policy.PUBLIC_SCREENSHOTS)<=names)
+        self.assertTrue(set(policy.PUBLIC_EXAMPLES)<=names)
         self.copy_bundle();self.assertEqual(set(policy.verify_source_tree(self.root,self.dest)),names)
 
-    def test_featured_screenshots_are_explicitly_reviewed_and_capped_at_five(self):
-        self.assertGreater(len(policy.PUBLIC_SCREENSHOTS),0)
-        self.assertLessEqual(len(policy.PUBLIC_SCREENSHOTS),5)
-        self.write('docs/screenshots/personal-project.png','unreviewed picture')
+    def test_retired_screenshots_and_unreviewed_examples_are_excluded(self):
+        examples=('examples/private-score.lfs','examples/private-music.mid','examples/private-lyrics.txt')
+        for name in (*policy.RETIRED_SCREENSHOTS,*examples):self.write(name,'excluded')
         names={path.relative_to(self.root).as_posix() for path in policy.source_files(self.root)}
-        self.assertNotIn('docs/screenshots/personal-project.png',names)
-        policy.verify_public_release_paths(policy.PUBLIC_SCREENSHOTS)
-        with self.assertRaisesRegex(RuntimeError,'Unreviewed documentation'):
-            policy.verify_public_release_paths(['docs/screenshots/personal-project.png'])
+        self.assertTrue(names.isdisjoint((*policy.RETIRED_SCREENSHOTS,*examples)))
+        policy.verify_public_release_paths(policy.PUBLIC_EXAMPLES)
+        for name in policy.RETIRED_SCREENSHOTS:
+            with self.subTest(name=name),self.assertRaisesRegex(RuntimeError,'Unreviewed documentation'):
+                policy.verify_public_release_paths(['source/'+name])
+        for name in examples:
+            with self.subTest(name=name),self.assertRaisesRegex(RuntimeError,'Unreviewed example'):
+                policy.verify_public_release_paths(['source/'+name])
 
     def test_missing_nested_module_is_rejected(self):
         self.copy_bundle();(self.dest/'lingfeng/music/model.py').unlink()
@@ -101,9 +104,14 @@ class SourceBundleTests(unittest.TestCase):
         self.write('synths/unreviewed/synth.json','user-installed pack')
         self.write('synths/ydp-grand/synth.json','downloaded build input')
         self.write('synths/musescore-lite-piano-test/synth.json','downloaded build input')
+        self.write('synths/piano-electric/synth.json','generated default pack')
+        self.write('synths/piano-small/synth.json','legacy pack')
         names={path.relative_to(self.root).as_posix() for path in policy.repository_files(self.root)}
         self.assertTrue(all(f'synths/{ident}/source/synth.cpp' in names for ident in policy.REPOSITORY_PACKS))
-        self.assertIn('synths/piano-small/synth.json',names)
+        self.assertIn('synths/generaluser-gs/synth.json',names)
+        self.assertIn('synths/pfsynth/synth.json',names)
+        self.assertNotIn('synths/piano-electric/synth.json',names)
+        self.assertNotIn('synths/piano-small/synth.json',names)
         self.assertNotIn('synths/ydp-grand/synth.json',names)
         self.assertNotIn('synths/musescore-lite-piano-test/synth.json',names)
         self.assertNotIn('synths/unreviewed/synth.json',names)
@@ -116,17 +124,20 @@ class SourceBundleTests(unittest.TestCase):
         copies=('source/docs/ARCHITECTURE.md','docs/INTERFACES.md',
                 'source/scripts/audit_architecture.py','source/tests/test_architecture.py',
                 'source/tests/legacy/smoke_old.py','source/launch.cmd',
+                'docs/screenshots/compose.png','source/docs/screenshots/compose.png',
                 'examples/lingfeng-rap.mid',
                 'licenses/qt-6.9.2/qtbase/src/widgets/doc/images/licensewizard-flow.png')
         for relative in copies:
             path=destination/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_text('private copy','utf-8')
         public=destination/'source/lingfeng/model.py';public.parent.mkdir(parents=True,exist_ok=True);public.write_text('public code','utf-8')
         unknown=destination/'docs/unknown-notes.md';unknown.write_text('unreviewed copy','utf-8')
+        self.write('docs/screenshots/compose.png','local screenshot')
         original=(self.root/'docs/ARCHITECTURE.md').read_bytes()
         removed=policy.prune_private_release_copies(self.root,destination)
         self.assertIn('source/docs/ARCHITECTURE.md',removed)
         self.assertTrue(all(not (destination/name).exists() for name in copies))
         self.assertEqual((self.root/'docs/ARCHITECTURE.md').read_bytes(),original)
+        self.assertEqual((self.root/'docs/screenshots/compose.png').read_text('utf-8'),'local screenshot')
         self.assertEqual(public.read_text('utf-8'),'public code');self.assertTrue(unknown.exists())
         with self.assertRaisesRegex(RuntimeError,'Unreviewed documentation in release'):
             policy.verify_public_release_paths(path.relative_to(destination) for path in destination.rglob('*') if path.is_file())
@@ -162,7 +173,7 @@ class SourceBundleTests(unittest.TestCase):
         self.assertTrue(callable(module.package))
 
     def test_frozen_resources_reject_mismatch_and_retired_package(self):
-        for relative in ('lingfeng/platform/en.json','assets/lingfeng.ico'):
+        for relative in ('lingfeng/platform/en.json','assets/lingfeng.ico','assets/rhythm-dictionary.json'):
             target=self.dest/'_internal'/relative;target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copy2(self.root/relative,target)
         verify_runtime_resources(self.root,self.dest)

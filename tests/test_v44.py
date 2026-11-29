@@ -25,7 +25,8 @@ class TonicTests(unittest.TestCase):
         try:
             self.assertEqual([d.tonic.itemData(i) for i in range(12)],list(range(12)))
             self.assertEqual([d.tonic.itemText(i).split(' · ')[0] for i in range(12)],'1 #1 2 #2 3 4 #4 5 #5 6 #6 7'.split())
-            d.tonic.setCurrentIndex(5);self.assertEqual(d.value(),dict(name='ii – V – I',sequence='ii V I'))
+            d.tonic.setCurrentIndex(5);self.assertEqual(d.value(),dict(name='ii – V – I',sequence='ii V I',
+                                                                       cycle=dict(bars=3,repeats=1,chords=3)))
             d.name.setText('Cadence');d.auto_name=False;d.tonic.setCurrentIndex(0);self.assertEqual(d.value()['name'],'Cadence')
             d.reject();self.assertEqual(p.to_dict(),before)
         finally:d.close()

@@ -3,11 +3,14 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QPushButton,
-                               QTableWidget, QTableWidgetItem, QTabWidget,
+                               QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from lingfeng.music.model import QUALITIES, SHARP
-from lingfeng.music.quality_catalog import yue2_lossless_quality
+from lingfeng.music.chord_aliases import aliases_for
+from lingfeng.platform.chord_preferences import custom_aliases
+from lingfeng.ui.workspace_tabs import WorkspaceTabs
+from lingfeng.music.quality_catalog import written_quality, yue2_lossless_quality
 from lingfeng.platform.chord_preferences import (DEFAULT_QUICK_QUALITIES, degree_chord_sizes,
                                                normalize_qualities,
                                                settings_dict)
@@ -83,12 +86,16 @@ class ChordQualityReference(QWidget):
 
     def update_preview(self):
         root = SHARP[self.preview_root.currentData()]
+        custom = custom_aliases()
+        self.alias_search = []
         for row, code in enumerate(QUALITIES):
-            values = (root + code, self.labels[code], quality_formula(code))
+            names = aliases_for(code) + aliases_for(code, custom=custom)
+            self.alias_search.append(' '.join(root + name for name in names).casefold())
+            values = (root + written_quality(code), self.labels[code], quality_formula(code))
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
                 item.setData(Qt.ItemDataRole.UserRole, code)
-                item.setToolTip(value)
+                item.setToolTip(' · '.join((value, *names)) if column==1 else value)
                 self.preview.setItem(row, column, item)
         self.filter_preview()
 
@@ -96,7 +103,7 @@ class ChordQualityReference(QWidget):
         query = self.search.text().strip().casefold()
         for row in range(self.preview.rowCount()):
             text = ' '.join(self.preview.item(row, column).text() for column in range(self.preview.columnCount()))
-            self.preview.setRowHidden(row, bool(query) and query not in text.casefold())
+            self.preview.setRowHidden(row, bool(query) and query not in text.casefold() and query not in self.alias_search[row])
         row = self.preview.currentRow()
         if row >= 0 and self.preview.isRowHidden(row):
             self.preview.clearSelection()
@@ -167,7 +174,7 @@ class ChordSettingsDialog(QDialog):
         self.quality_labels = dict(quality_items())
 
         box = QVBoxLayout(self)
-        self.tabs = QTabWidget()
+        self.tabs = WorkspaceTabs()
         box.addWidget(self.tabs, 1)
         quick = QWidget()
         quick_box = QVBoxLayout(quick)
@@ -215,7 +222,7 @@ class ChordSettingsDialog(QDialog):
             item.setData(Qt.ItemDataRole.UserRole, code)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked if code in selected else Qt.CheckState.Unchecked)
-            item.setToolTip('C' + code + ' = ' + formula)
+            item.setToolTip('C' + written_quality(code) + ' = ' + formula)
             self.list.addItem(item)
         if self.list.count():
             self.list.setCurrentRow(0)

@@ -25,11 +25,11 @@ py -3.13 -m venv .venv
 
 默认构建随附 Greg Sullivan 电钢琴、三组 STK 原生合成包、GeneralUser GS 主包和 PFSynth 物理建模钢琴。Greg 使用包内 sfizz 播放 SFZ。GeneralUser GS 使用 FluidSynth 播放原版 SF2，在伶风中提供 128 个基础 GM 音色。保留预编译音源的完整文件夹。重建 STK 音源需要 STK 5.0.1、Zig 0.14.1 和 `scripts/build_synth_packs.py` 的显式 `--stk`、`--zig` 路径。PFSynth 的重建命令位于音源包的 `source/BUILD.txt`。Windows MIDI 使用本机已安装的输出设备。音源接口与构建说明见 [SOUNDBANKS](docs/SOUNDBANKS.md)。
 
-首次从源码打包，先运行 `python scripts/build_piano_packs.py --pack electric --download` 准备 Greg。脚本仅在显式指定 `--download` 时访问网络。仓库提供 STK、GeneralUser GS 主包和 PFSynth 的完整目录。已有完整 Greg 音源目录时可直接构建。
+仓库提供 STK、GeneralUser GS 主包和 PFSynth 的完整目录。首次打包时，按下文的打包步骤准备 Greg。脚本在指定 `--download` 时访问网络并校验下载文件。已有完整的 `synths/piano-electric/` 时，可直接执行 `build.ps1`。
 
 Default builds include Greg Sullivan electric pianos, three native STK packs, the main GeneralUser GS pack and the PFSynth physically modeled piano. Greg uses sfizz for SFZ. GeneralUser GS uses FluidSynth to play the original SF2 and exposes 128 standard GM sounds in Lingfeng. Keep each prebuilt pack folder complete. Rebuilding the STK packs uses STK 5.0.1, Zig 0.14.1 and explicit `--stk`/`--zig` paths for `scripts/build_synth_packs.py`. PFSynth rebuild instructions are in its `source/BUILD.txt`. Windows MIDI uses locally installed devices. See [SOUNDBANKS](docs/SOUNDBANKS.md) for pack interfaces and build instructions.
 
-Before packaging from a fresh checkout, run `python scripts/build_piano_packs.py --pack electric --download` to prepare Greg. Network access requires `--download`. The repository supplies complete STK, GeneralUser GS main and PFSynth pack folders. You can build directly when a complete Greg pack is already present.
+The repository supplies complete STK, GeneralUser GS main and PFSynth pack folders. Use the packaging steps below to prepare Greg on a fresh checkout. The script accesses the network with `--download` and verifies the downloads. If `synths/piano-electric/` already contains the complete pack, run `build.ps1` directly.
 
 若要手动直接重建原生 STK 包，先创建仓库 `tmp/`；该脚本把编译子进程的 `TEMP`／`TMP` 指向此目录。将下面两个工具路径替换为已准备好的完整 STK 5.0.1 源码目录与 Zig 0.14.1 可执行文件。常规程序构建使用仓库已有的完整音源包，不要求重新编译它们。
 
@@ -78,9 +78,9 @@ The repository and release source bundle contain the inputs needed to run, rebui
 | `tests/`、审核后的 `examples/` | 回归用例、测试辅助模块与可公开示例 / Regression tests, test helpers and shareable examples |
 | `README.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、审核后的 `docs/`、`licenses/`、`LICENSE` | 用户说明、格式、发行记录、来源及第三方条款 / Guides, format, archive history, sources and license terms |
 
-六组随附音源是 `piano-electric`、`stk-essentials`、`stk-colors`、`stk-acoustic`、`generaluser-gs` 和 `pfsynth`。公开源码保留三组 STK、GeneralUser GS 主包、PFSynth 和旧版 `piano-small` 的音源文件。打包时从完整目录复制音源、引擎源码及许可。生成的 EXE、`dist/`、虚拟环境、缓存、验证输出、个人工程及用户偏好排除在源码交付清单外。
+六组随附音源是 `piano-electric`、`stk-essentials`、`stk-colors`、`stk-acoustic`、`generaluser-gs` 和 `pfsynth`。从仓库取得三组 STK、GeneralUser GS 主包与 PFSynth，再用脚本生成 Greg。打包时从各个完整目录复制音源、引擎源码及许可。需要旧工程使用的 `piano-small` 时，可从旧版安装复制或按音源文档重建。生成的 EXE、`dist/`、虚拟环境、缓存、验证输出、个人工程及用户偏好排除在源码交付清单外。[音源安装和重建](docs/SOUNDBANKS.md)
 
-The six bundled packs are `piano-electric`, `stk-essentials`, `stk-colors`, `stk-acoustic`, `generaluser-gs` and `pfsynth`. The public source inventory retains the three STK packs, the main GeneralUser GS pack, PFSynth and the legacy `piano-small` assets. The standalone build copies sounds, runtime sources and licenses from the complete pack folders. Generated executables, `dist/`, environments, caches, validation outputs, personal scores and user preferences are excluded from the source delivery inventory.
+The six bundled packs are `piano-electric`, `stk-essentials`, `stk-colors`, `stk-acoustic`, `generaluser-gs` and `pfsynth`. The repository supplies the STK packs, the main GeneralUser GS pack and PFSynth. The builder prepares Greg. The standalone build copies sounds, runtime sources and licenses from the complete pack folders. For older projects that use `piano-small`, copy the pack from a previous installation or rebuild it. The source inventory excludes generated executables, `dist/`, environments, caches, validation outputs, personal scores and user preferences. [Soundbank installation and rebuilding](docs/SOUNDBANKS.md)
 
 保持每次修改围绕一个问题。音乐时间与演奏数据归模型所有，谱面排版不应改写 MIDI；普通编辑通过现有事务/撤销路径提交。界面文案需同时维护中文与英文，不使用显示标签作为稳定数据值。
 
@@ -132,6 +132,7 @@ After editing help, run `python scripts/export_help.py` with the project environ
 ## 4. 打包 / Packaging
 
 ```powershell
+.\.venv\Scripts\python.exe scripts/build_piano_packs.py --pack electric --download
 .\build.ps1 -Python '.\.venv\Scripts\python.exe'
 ```
 

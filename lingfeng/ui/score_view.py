@@ -98,7 +98,7 @@ class ScoreCanvas(QWidget):
                 return
         metadata={key:copy.deepcopy(getattr(project,key)) for key in ('title','author','melody_names')
                   if getattr(self.project,key)!=getattr(project,key)}
-        keys=['style','per_line','circles','color','lyrics','row_gap','system_gap','font_size','show_scale_lines','show_melody','show_instrument','show_chords','show_melody_lyrics','show_instrument_lyrics']
+        keys=['style','per_line','circles','color','lyrics','row_gap','system_gap','font_size','show_scale_lines','show_melody','show_instrument','show_chords','show_drums','show_melody_lyrics','show_instrument_lyrics']
         same_bars=self.project.starts==project.starts
         if same_bars:keys+=['forced_rows','forced_row_fonts','symbols','compressions',*(key for pair in LYRIC_TRACK_KEYS for key in pair)]
         changes={k:copy.deepcopy(project.notation.get(k)) for k in keys if self.project.notation.get(k)!=project.notation.get(k)}
@@ -433,7 +433,7 @@ class ScoreCanvas(QWidget):
                             selected.update((t,min(t+step,end)) for t in range(start,end,step) if a<=t<z)
                 elif modifiers&Qt.KeyboardModifier.ControlModifier:selected.symmetric_difference_update({key});self.selection_anchor=key
                 else:
-                    if key in selected:selected.remove(key)
+                    if key in selected and (self.selection_unit!='measure' or len(selected)==1):selected.remove(key)
                     else:selected.clear();selected.add(key)
                     self.selection_anchor=key
             elif not modifiers&(Qt.KeyboardModifier.ControlModifier|Qt.KeyboardModifier.ShiftModifier):selected.clear();self.selection_anchor=None

@@ -90,14 +90,15 @@ class ViewTests(unittest.TestCase):
         # A vertical change is not a request to synchronize horizontal views.
         before=self.scroll(w.main_roll);h.set_row_height(32);self.assertEqual(self.scroll(w.main_roll),before)
     def test_main_follow_moves_docked_roll_but_not_floating_roll(self):
-        w=self.w;w.melody_window.setFloating(True);QTest.qWait(30);w.melody_sync.setChecked(False);w.melody_transport.follow.setChecked(False);w.follow_playhead.setChecked(True)
-        w.follow_views(25000);self.assertEqual(self.scroll(w.main_roll),self.scroll(w.harmony_window.roll));self.assertGreater(self.scroll(w.main_roll),0);self.assertEqual(self.scroll(w.roll),0)
+        w=self.w;w.harmony_window.sync.setChecked(False);w.harmony_window.transport_controls.follow.setChecked(False);w.follow_playhead.setChecked(True)
+        w.follow_views(25000);self.assertEqual(self.scroll(w.main_roll),self.scroll(w.roll));self.assertGreater(self.scroll(w.main_roll),0);self.assertEqual(self.scroll(w.harmony_window.roll),0)
     def test_independent_ruler_details_do_not_change_main_timeline(self):
         w=self.w;r,h=self.float_both();w.view_controls.panel_actions['ruler'].setChecked(False)
         self.assertEqual(r.timeline_height,52);self.assertEqual(w.timeline.height(),72)
         w.harmony_window.view_controls.panel_actions['ruler'].setChecked(False);self.assertEqual(w.timeline.height(),72)
-        w.harmony_window.setFloating(False);APP.processEvents();self.assertEqual(w.timeline.height(),52)
-        w.view_controls.panel_actions['ruler'].setChecked(True);self.assertEqual(w.timeline.height(),52)
+        w.harmony_window.setFloating(False);APP.processEvents();self.assertTrue(w.harmony_window.isFloating());self.assertEqual(w.timeline.height(),72)
+        w.melody_window.setFloating(False);APP.processEvents();self.assertEqual(w.timeline.height(),52)
+        w.harmony_window.view_controls.panel_actions['ruler'].setChecked(True);self.assertEqual(w.timeline.height(),52)
     def test_linked_manual_browsing_disables_follow_for_affected_views(self):
         w=self.w;r,h=self.float_both();w.melody_sync.setChecked(True);w.harmony_window.sync.setChecked(False)
         self.drag_thumb(r.horizontalScrollBar());self.assertFalse(w.follow_playhead.isChecked());self.assertFalse(w.melody_transport.follow.isChecked());self.assertTrue(w.harmony_window.transport_controls.follow.isChecked());self.assertEqual(self.scroll(r),self.scroll(w.main_roll));self.assertEqual(self.scroll(h),0)
@@ -111,7 +112,7 @@ class ViewTests(unittest.TestCase):
         QTest.mouseClick(h.play,Qt.MouseButton.LeftButton);self.assertFalse(w.transport.playing);QTest.mouseClick(m.replay,Qt.MouseButton.LeftButton);self.assertFalse(w.transport.playing)
         m.follow.setChecked(False);self.assertTrue(w.follow_playhead.isChecked());self.assertTrue(h.follow.isChecked())
     def test_shared_key_height_preserves_each_roll_center_pitch(self):
-        w=self.w;r=w.roll;h=w.harmony_window.roll;r.center_pitch(70);h.center_pitch(50)
+        w=self.w;w.switch_workspace('score');w.show_score_panel('harmony');r=w.roll;h=w.harmony_window.roll;r.center_pitch(70);h.center_pitch(50)
         w.view_controls.height.setValue(36)
         for roll,pitch in ((r,70),(h,50)):
             self.assertEqual(roll.row_height,36);middle=roll.ruler_height+(roll.viewport().height()-roll.ruler_height)/2;self.assertLessEqual(abs(roll.y_at(pitch)+18-middle),1)

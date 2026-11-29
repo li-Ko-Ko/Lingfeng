@@ -1,10 +1,10 @@
 # 0.56.2 音符与力度设置 / Notes and velocity settings
 
-和弦轨右键一个或多个和弦 → 修改力度。设置 → 音符与力度将旋律／和弦默认力度与常用值放在同一窗口，可编辑常用值并点击“检测当前和弦音源并生成选项”；检测当前工程和弦轨所选音色，确认后保存，取消丢弃。默认、启动、打开设置和切换音源均不检测。
+和弦轨右键一个或多个和弦 → 修改力度。编辑 → 设置 → 播放与音符 → 音符与力度将旋律／和弦默认力度与常用值放在同一窗口，可编辑常用值并点击“检测当前和弦音源并生成选项”；检测当前工程和弦轨所选音色，确认后保存，取消丢弃。默认、启动、打开设置和切换音源均不检测。
 
 SFZ 读取 include／宏展开及 global／master／group／region 继承后的 `lovel`／`hivel`，排除 release 区域；SF2 只读取当前 bank／program 的预设及乐器区域表，合并全局／局部设置并相交键位及力度范围，跳过采样音频。按有效区间生成中间值；重复区域、立体声或轮替采样不重复计数。跨键位边界、重叠与交叉层会影响建议，区间数不等于所有音高统一的采样层数，也不是响度测量。原生合成与外部 MIDI 无法报告采样层时保留常用值；单层音色仍响应力度。
 
-Right-click one or several chords → Change velocity. Settings → Notes and velocity combines melody/chord defaults with the common list. It also offers optional inspection of the current project’s chord preset. Only the detection button starts inspection; OK saves and Cancel discards it. SFZ attack mappings and the selected SF2 bank/program supply velocity ranges without decoding samples or executing synth DLLs. Deduplicated bands produce midpoint suggestions, with gaps retained. Key-dependent splits, overlaps, crossfades and controllers may differ from a uniform layer model. Native synths and external MIDI keep the existing list. Single-layer sounds still respond to velocity.
+Right-click one or several chords → Change velocity. Edit → Settings → Playback and notes → Notes and velocity combines melody/chord defaults with the common list. It also offers optional inspection of the current project’s chord preset. Only the detection button starts inspection; OK saves and Cancel discards it. SFZ attack mappings and the selected SF2 bank/program supply velocity ranges without decoding samples or executing synth DLLs. Deduplicated bands produce midpoint suggestions, with gaps retained. Key-dependent splits, overlaps, crossfades and controllers may differ from a uniform layer model. Native synths and external MIDI keep the existing list. Single-layer sounds still respond to velocity.
 
 Mapping references: [SFZ velocity selection](https://sfzformat.com/opcodes/lovel/), [SoundFont 2.04 specification](https://www.synthfont.com/sfspec24.pdf).
 
@@ -40,9 +40,9 @@ Default builds and releases include Greg Sullivan electric pianos, three STK pac
 | `stk-colors` | 8 个风琴、钟、敲击条与管乐预设 / 8 organ, bell, bar and wind presets | 同上 / As above |
 | `stk-acoustic` | 14 个钟琴、元音、竖笛、吹瓶、西塔琴和拨弦模型 / 14 bell, vowel, recorder, bottle, sitar and plucked models | 同上 / As above |
 
-和弦轨可在“设置 → 音源与输入 → 音源与音色”选用“STK · 键盘与弦乐”的“50 · 轻弦和声”。此音色使用多声部原生弓弦合成，无需下载采样。
+和弦轨可在“编辑 → 设置 → 音源与输入 → 音源与音色”选用“STK · 键盘与弦乐”的“50 · 轻弦和声”。此音色使用多声部原生弓弦合成，无需下载采样。
 
-For the chord track, select “50 · Light chord strings” from STK Essentials under Settings → Sound and input → Sound sources and instruments. The preset uses polyphonic bowed-string synthesis and requires no sample download.
+For the chord track, select “50 · Light chord strings” from STK Essentials under Edit → Settings → Sound and input → Sound and instruments. The preset uses polyphonic bowed-string synthesis and requires no sample download.
 
 GeneralUser GS 主包保留未经修改的上游 SF2。发行版在音色列表中提供库 0 的 128 个基础 GM 音色。编号 GS 变体库和鼓组可通过单独的音源包添加。
 
@@ -58,12 +58,12 @@ Bundled packs and packs installed through Download / add sounds receive a `calib
 
 ## 下载与本地添加 / Download and local installation
 
-1. 打开 **设置 → 音源与输入 → 音源与音色 → 下载／添加音源…**。
+1. 打开 **编辑 → 设置 → 音源与输入 → 音源与音色 → 下载／添加音源…**。
 2. 选择需要的音源，点击 **下载并添加**。Salamander 为 16 层力度的 Yamaha C5，FluidR3 提供 128 种 GM 乐器。大小和许可在窗口中显示。
 3. 下载在后台显示进度，可取消；固定版本、大小和 SHA-256 校验通过后才安装。取消或失败清理本次临时文件，不改动已经安装的音源。成功后自动扫描，可为旋律和和弦分别选择音源及音色。
 4. 已有完整伶风音源 ZIP 时，选择 **从本地 ZIP 添加…**。也可复制完整文件夹到程序同级 `synths/`，点击 **重新扫描并保存**，或添加其它扫描目录。
 
-Use **Settings → Sound and input → Sound sources and instruments → Download / add sounds…** to choose a sound bank or install a local pack ZIP. Background downloads are explicit, cancellable, pinned and SHA-256 checked. Success refreshes the index; failure preserves existing packs. The GM download verifies all soundfont, runtime and source archives separately before installing.
+Use **Edit → Settings → Sound and input → Sound and instruments → Download / add sounds…** to choose a sound bank or install a local pack ZIP. Background downloads are explicit, cancellable, pinned and SHA-256 checked. Success refreshes the index; failure preserves existing packs. The GM download verifies all soundfont, runtime and source archives separately before installing.
 
 安装目标为程序同级 `synths/`，程序目录必须可写。同名音源已存在时不覆盖，移动或更新旧包前请关闭程序。自动安装 Salamander 可复用 Greg 电钢琴包或旧版小型钢琴包中的已核验 sfizz 引擎。完整的 Salamander ZIP 自带引擎。通过 ZIP 安装时需要完整的伶风音源包。
 

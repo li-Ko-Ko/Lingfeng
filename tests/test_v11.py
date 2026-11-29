@@ -106,13 +106,20 @@ class EditingTests(unittest.TestCase):
     def test_ctrl_toggle_shift_range_and_grid_selection_on_both_rulers(self):
         w=self.w;r=w.roll
         def click(bar,mod=Qt.KeyboardModifier.NoModifier):QTest.mouseClick(w.timeline,Qt.MouseButton.LeftButton,mod,QPoint(round(w.timeline.x_at(w.project.starts[bar]+500)),12));APP.processEvents()
+        self.assertEqual(r.selection,[[0,3840]])
+        click(0);self.assertEqual(r.selection,[])
+        w.refresh();self.assertEqual(r.selection,[])
         click(0);self.assertEqual(r.selection,[[0,3840]])
         click(2,Qt.KeyboardModifier.ControlModifier);self.assertEqual(selected_measures(w.project,r.selection),[0,2])
         click(0,Qt.KeyboardModifier.ControlModifier);self.assertEqual(selected_measures(w.project,r.selection),[2])
         click(3,Qt.KeyboardModifier.ShiftModifier);self.assertEqual(selected_measures(w.project,r.selection),[0,1,2,3])
+        click(2);self.assertEqual(r.selection,[w.project.starts[2:4]])
+        click(2);self.assertEqual(r.selection,[])
+        click(0);self.assertEqual(r.selection,[w.project.starts[:2]])
         w.melody_window.setFloating(True);QTest.qWait(20)
         a=QPoint(round(r.x_at(500)),12);b=QPoint(round(r.x_at(1400)),12)
         QTest.mousePress(r.viewport(),Qt.MouseButton.LeftButton,pos=a);QTest.mouseMove(r.viewport(),b);QTest.mouseRelease(r.viewport(),Qt.MouseButton.LeftButton,pos=b);self.assertEqual(r.selection,[[0,3840]])
+        QTest.mouseClick(r.viewport(),Qt.MouseButton.LeftButton,pos=a);self.assertEqual(r.selection,[])
 
     def test_marker_dialog_broadcast_is_undoable_and_cancel_is_inert(self):
         w=self.w;w.open_harmony();w.harmony_window.setFloating(True);before=w.project.to_dict();fake=type('Dialog',(),{'exec':lambda s:QDialog.DialogCode.Accepted,'value':lambda s:dict(tonic=53,mode='Dorian',numerator=3,denominator=4)})

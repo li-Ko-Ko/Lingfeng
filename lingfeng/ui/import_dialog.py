@@ -1,7 +1,10 @@
 """Map MIDI source tracks and choose the insertion bar."""
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QLabel, QListWidget, QListWidgetItem, QTabWidget, QVBoxLayout)
+                               QLabel, QListWidget, QListWidgetItem, QVBoxLayout)
+from lingfeng.ui.workspace_tabs import WorkspaceTabs
+from lingfeng.music.model import PPQ
+from lingfeng.music.quantization import GRID_DENOMINATORS, normalize_triplet_denominators
 
 from lingfeng.platform.i18n import tr
 from lingfeng.ui.controls import import_bar_control
@@ -14,7 +17,7 @@ class MidiImportDialog(QDialog):
         self.setWindowTitle(tr('导入 MIDI'))
         self.setMinimumWidth(460)
         layout = QVBoxLayout(self)
-        description = QLabel(tr('为三个目标轨道选择 MIDI 来源。导入会插入小节，后续音乐整体顺延。'))
+        description = QLabel(tr('为目标轨道选择 MIDI 来源。导入会插入小节，后续音乐整体顺延。'))
         description.setWordWrap(True)
         layout.addWidget(description)
 
@@ -23,12 +26,14 @@ class MidiImportDialog(QDialog):
         self.bar = import_bar_control(project, bar_index)
         form.addRow(tr('插入到第几小节'), self.bar)
 
-        self.tabs = QTabWidget()
+        self.tabs = WorkspaceTabs()
         layout.addWidget(self.tabs)
         self.sources = {}
         defaults = {role: set(indices) for role, indices in data.default_mapping().items()}
-        for role, label in (('melody', project.melody_name(0)), ('instrument', project.melody_name(1)),
-                            ('chords', tr('和弦卷帘音符'))):
+        targets=[('melody', project.melody_name(0)), ('instrument', project.melody_name(1)),
+                 ('chords', tr('和弦卷帘音符'))]
+        if 'drums' in defaults:targets.append(('drums',tr('鼓组')))
+        for role, label in targets:
             tracks = QListWidget()
             self.sources[role] = tracks
             self.tabs.addTab(tracks, label)
@@ -56,15 +61,20 @@ class MidiImportDialog(QDialog):
 
         self.quant_grid = QComboBox()
         self.quant_grid.addItem(tr('保留原始时间'), 0)
-        for label, ticks in [('1/4', 960), ('1/8', 480), ('1/16', 240), ('1/32', 120), ('1/64', 60),
-                             ('1/8 T', 320), ('1/16 T', 160), ('1/32 T', 80), ('1/64 T', 40)]:
-            self.quant_grid.addItem(label, ticks)
-        self.quant_grid.setCurrentIndex(3)
+        self.triplet_denominators = normalize_triplet_denominators(getattr(parent, 'midi_import_triplets', None))
+        straight_steps = [4 * PPQ // d for d in GRID_DENOMINATORS]
+        for denominator, step in zip(GRID_DENOMINATORS, straight_steps):
+            self.quant_grid.addItem(f'1/{denominator}', step)
+        for denominator, step in zip(GRID_DENOMINATORS, straight_steps):
+            self.quant_grid.addItem(f'1/{denominator} T', step * 2 // 3)
+        self.quant_grid.setCurrentIndex(self.quant_grid.findData(PPQ // 4))
         form.addRow(tr('导入量化格点'), self.quant_grid)
         self.protect_triplets = QCheckBox(tr('结合连续节奏识别三连音'))
-        self.protect_triplets.setChecked(True)
+        self.protect_triplets.setChecked(bool(self.triplet_denominators))
+        self.protect_triplets.setEnabled(bool(self.triplet_denominators))
         self.quant_grid.currentIndexChanged.connect(
-            lambda index: self.protect_triplets.setEnabled(index in range(1, 6)))
+            lambda index: self.protect_triplets.setEnabled(bool(self.triplet_denominators)
+                and self.quant_grid.itemData(index) in straight_steps))
         form.addRow(self.protect_triplets)
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -91,4 +101,5 @@ class MidiImportDialog(QDialog):
     def value(self):
         return dict(bar_index=self.bar.value() - 1, mapping=self.mapping(), import_meter=self.meter.isChecked(),
                     import_tempo=self.tempo.isChecked(), quantization=dict(grid=self.quant_grid.currentData(),
-                        protect_triplets=self.protect_triplets.isEnabled() and self.protect_triplets.isChecked()))
+                        protect_triplets=self.protect_triplets.isEnabled() and self.protect_triplets.isChecked(),
+                        triplet_denominators=self.triplet_denominators))

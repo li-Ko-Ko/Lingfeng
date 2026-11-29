@@ -110,12 +110,12 @@ class InterfaceTests(unittest.TestCase):
     def test_rhythm_cards_menu_inspector_and_dialog_update_without_expanding(self):
         from lingfeng.ui.dialogs import ChordDialog
         w=self.w;c=picture_chord();w.project.chords=[c];w.refresh();r=w.harmony_window.roll;w.chord_selection({c.id},r)
-        self.assertIn('持续柱式',w.harmony_window.summary.toolTip());menu=r.lane.context_menu(QPoint(round(r.x_at(c.start+120)),25))
+        self.assertIn('Sustained block',w.harmony_window.summary.toolTip());menu=r.lane.context_menu(QPoint(round(r.x_at(c.start+120)),25))
         self.assertTrue(menu.pattern_menu.actions()[0].isChecked());d=ChordDialog(c,w.project);self.assertEqual(d.pattern.currentData(),'block');d.close()
         before=w.project.to_dict();w.change_chord_structure(resize_chord(c,0,1920));new=w.project.chords[0]
-        self.assertEqual(label(new),'持续柱式');self.assertIn('持续柱式',w.harmony_window.summary.toolTip())
+        self.assertEqual(label(new),'Sustained block');self.assertIn('Sustained block',w.harmony_window.summary.toolTip())
         edited=copy.deepcopy(r.notes[0]);edited.duration=960;w.edit_notes(r,[edited],[])
-        self.assertEqual(label(w.project.chords[0]),'未知节奏型');w.undo();self.assertEqual(label(w.project.chords[0]),'持续柱式')
+        self.assertEqual(label(w.project.chords[0]),'未知节奏型');w.undo();self.assertEqual(label(w.project.chords[0]),'Sustained block')
         w.undo();self.assertEqual(w.project.to_dict(),before)
 
     def test_compose_edits_do_not_validate_lyric_panel(self):
@@ -144,16 +144,16 @@ def picture_chord(duration=3840):
 class RhythmTests(unittest.TestCase):
     def test_recognition_is_read_only_with_custom_voicing_and_dynamics(self):
         p=Project();c=picture_chord();p.chords=[c];before=p.to_dict()
-        self.assertEqual(label(c),'持续柱式');self.assertEqual(analyze(c).pitches,(40,52,55,58,60,64));self.assertEqual(p.to_dict(),before)
+        self.assertEqual(label(c),'Sustained block');self.assertEqual(analyze(c).pitches,(40,52,55,58,60,64));self.assertEqual(p.to_dict(),before)
 
     def test_shrink_move_expand_and_roundtrip_keep_detected_state(self):
         p=Project();c=picture_chord();p.chords=[c]
         for a,b in ((0,1920),(0,960),(0,3840),(480,3360),(480,5760)):
             repartition_chord(p,c.id,a,b);c=p.chords[0]
-            self.assertEqual(label(c),'持续柱式');self.assertEqual({n.pitch:n.velocity for n in c.render_notes()},{pitch:c.velocity for pitch in c.pitches})
-            self.assertEqual(sorted((n.start,n.duration,n.pitch,n.velocity) for n in c.render_notes()),bar_events(c,p,a,b));p=Project.from_dict(p.to_dict());c=p.chords[0];self.assertEqual(label(c),'持续柱式')
+            self.assertEqual(label(c),'Sustained block');self.assertEqual({n.pitch:n.velocity for n in c.render_notes()},{pitch:c.velocity for pitch in c.pitches})
+            self.assertEqual(sorted((n.start,n.duration,n.pitch,n.velocity) for n in c.render_notes()),bar_events(c,p,a,b));p=Project.from_dict(p.to_dict());c=p.chords[0];self.assertEqual(label(c),'Sustained block')
         from lingfeng.music.chord_operations import move_chords
-        move_chords(p,{c.id},960);self.assertEqual(label(p.chords[0]),'持续柱式')
+        move_chords(p,{c.id},960);self.assertEqual(label(p.chords[0]),'Sustained block')
 
     def test_patterns_recognize_edited_notes_and_preserve_each_hit_velocity(self):
         from lingfeng.music.model import PATTERNS

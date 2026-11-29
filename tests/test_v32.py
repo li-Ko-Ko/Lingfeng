@@ -83,7 +83,9 @@ class GestureTests(unittest.TestCase):
     def test_upper_right_marquee_selects_then_opens_only_bar_menu(self):
         w=self.w;self.drag(w.timeline,self.point(500,12),self.point(4500,12),RIGHT)
         self.assertEqual(w.roll.selection,[[0,3840],[3840,7680]]);menu=w.timeline.gesture.menu;self.assertIsNotNone(menu)
-        self.assertTrue(any('拍号' in a.text() for a in menu.actions()));self.assertFalse(any('音符' in a.text() for a in menu.actions()));menu.close()
+        self.assertTrue(any('拍号' in a.text() for a in menu.actions()))
+        self.assertEqual([a.text() for a in menu.actions() if '音符' in a.text()],['选中小节音符'])
+        menu.close()
 
     def test_timeline_edge_scroll_extends_upper_and_lower_without_seeking(self):
         w=self.w;t=w.timeline;r=t.roll

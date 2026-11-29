@@ -78,13 +78,13 @@ class UITests(unittest.TestCase):
         set_language('zh');self.w=MainWindow(Project());self.w.change_language('zh',False);self.w.resize(1280,960);self.w.show();self.w.autosave.stop();QTest.qWait(40)
     def tearDown(self):self.w.dirty=False;self.w.close();self.w.deleteLater();APP.processEvents()
     def test_shared_and_independent_chord_zoom_keep_anchor(self):
-        w=self.w;w.open_harmony();r=w.harmony_window.roll;r.horizontalScrollBar().setValue(800)
+        w=self.w;w.open_harmony();r=w.harmony_window.roll;w.set_timeline_sync(True,r);r.horizontalScrollBar().setValue(800)
         x=KEY_W+(r.viewport().width()-KEY_W)/2;tick=(x-KEY_W+r.horizontalScrollBar().value())/r.zoom*PPQ
         w.harmony_window.view_controls.zoom(12);self.assertAlmostEqual(w.roll.zoom,r.zoom);self.assertEqual(w.roll.horizontalScrollBar().value(),r.horizontalScrollBar().value());self.assertLessEqual(abs(r.x_at(tick)-x),.6)
-        w.harmony_window.setFloating(True);QTest.qWait(20);old=w.roll.zoom;r.zoom_at(2);self.assertEqual(w.roll.zoom,old);self.assertNotEqual(r.zoom,old)
+        w.set_timeline_sync(False,r);QTest.qWait(20);old=w.roll.zoom;r.zoom_at(2);self.assertEqual(w.roll.zoom,old);self.assertNotEqual(r.zoom,old)
         w.set_timeline_sync(True,r);self.assertEqual(w.roll.zoom,r.zoom)
     def test_navigation_cancels_follow_without_changing_play_state(self):
-        w=self.w;w.transport.close();w.transport.synth=Synth()
+        w=self.w;w.open_harmony();w.set_timeline_sync(True,w.harmony_window.roll);w.transport.close();w.transport.synth=Synth()
         for playing in (False,True):
             if playing:w.toggle_play()
             w.follow_playhead.setChecked(True);QTest.mouseClick(w.navigator,Qt.MouseButton.LeftButton,pos=QPoint(w.navigator.width()//3,18))
@@ -109,8 +109,10 @@ class UITests(unittest.TestCase):
         def click(key,modifier=Qt.KeyboardModifier.NoModifier):
             pg,rect,_=next(item for item in c.selection_rects() if item[2]==key);x,y=c.page_origin(pg);pos=QPoint(round(x+rect.center().x()*c.scale),round(y+(rect.top()+10)*c.scale));QTest.mouseClick(c,Qt.MouseButton.LeftButton,modifier,pos)
         click(0);self.assertEqual(c.selected_bars,{0});click(0);self.assertFalse(c.selected_bars)
-        click(2,Qt.KeyboardModifier.ShiftModifier);self.assertEqual(c.selected_bars,{0,1,2});click(1);self.assertEqual(c.selected_bars,{0,2})
-        click(2,Qt.KeyboardModifier.ControlModifier);self.assertEqual(c.selected_bars,{0})
+        self.assertEqual(w.roll.selection,[])
+        click(2,Qt.KeyboardModifier.ShiftModifier);self.assertEqual(c.selected_bars,{0,1,2});click(1);self.assertEqual(c.selected_bars,{1})
+        click(2,Qt.KeyboardModifier.ControlModifier);self.assertEqual(c.selected_bars,{1,2})
+        click(2,Qt.KeyboardModifier.ControlModifier);self.assertEqual(c.selected_bars,{1})
         c.set_selection_unit('beat');key=c.selection_rects()[0][2];click(key);self.assertEqual(c.selected_beats,{key});click(key);self.assertFalse(c.selected_beats)
     def test_score_top_alignment_survives_resize_and_language_switch(self):
         w=self.w;w.switch_workspace('score')

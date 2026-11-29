@@ -3,7 +3,7 @@ import copy,os,unittest
 from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6.QtCore import QPoint,QEvent
-from PySide6.QtWidgets import QApplication,QDialog
+from PySide6.QtWidgets import QApplication,QDialog,QMenu
 from lingfeng.ui.main_window import MainWindow
 from lingfeng.platform.i18n import set_language
 from tests.menu_helpers import find_action
@@ -24,7 +24,8 @@ class RecipeTests(unittest.TestCase):
     def test_modal_spelling_against_one_starting_tonic(self):
         p=project();p.contexts=[Context(0,3840,48,'Lydian'),Context(3840,p.end,53,'Aeolian')]
         p.chords=[Chord(0,3840,54,'',1,flat=True),Chord(3840,3840,56,'m',0)]
-        self.assertEqual(selection_root_query(p,{c.id for c in p.chords}),'#IV #V')
+        self.assertEqual(selection_root_query(p,{c.id for c in p.chords}),'VII #I')
+        self.assertEqual(selection_root_query(p,{c.id for c in p.chords},tonic=48),'#IV #V')
         self.assertFalse(matches_roots('bV III','#IV bIII'))
     def test_unknown_and_nc_do_not_supply_placeholder_roots(self):
         p=project()
@@ -33,18 +34,19 @@ class RecipeTests(unittest.TestCase):
             with self.assertRaises(ValueError):selection_root_query(p,{c.id})
         with self.assertRaises(ValueError):selection_root_query(p,set())
     def test_all_quality_inversions_roundtrip_in_different_keys_and_modes(self):
-        from lingfeng.platform.chord_preferences import DEFAULT_QUICK_QUALITIES
+        from lingfeng.platform.chord_preferences import DEFAULT_QUICK_QUALITIES, display_context
         p=Project()
         for tonic,mode in [(48,'Ionian'),(53,'Aeolian')]:
             p.contexts=[Context(0,p.end,tonic,mode)]
+            reference=display_context(p.contexts[0]).tonic
             for quality,intervals in QUALITIES.items():
                 for interval in intervals:
                     c=Chord(0,3840,tonic+7,quality,(tonic+7+interval)%12,flat=True);p.chords=[c]
-                    sequence=capture(p,{c.id});parsed=resolve(sequence,tonic)
+                    sequence=capture(p,{c.id});parsed=resolve(sequence,reference)
                     self.assertEqual((parsed.root%12,parsed.bass),(c.root%12,c.bass))
                     self.assertEqual(QUALITIES[parsed.quality],QUALITIES[c.quality],quality)
                     if quality in DEFAULT_QUICK_QUALITIES:self.assertEqual(parsed.quality,c.quality)
-                    self.assertIn('/',sequence);self.assertEqual(selection_root_query(p,{c.id}),'V')
+                    self.assertIn('/',sequence);self.assertEqual(selection_root_query(p,{c.id}),'V' if mode=='Ionian' else 'III')
     def test_saved_inversions_generate_their_bass_and_only_roots_filter(self):
         p=project();seq=capture(p,{p.chords[i].id for i in (0,2,4)})
         q=Project();q.fill_chord_gaps();ids=apply(q,q.chords[0].id,seq,False,'block')
@@ -90,7 +92,7 @@ class InterfaceTests(unittest.TestCase):
     def test_independent_windows_keep_dialog_and_focus_local(self):
         w=self.w
         for pane,roll in ((w.melody_window,w.roll),(w.harmony_window,w.harmony_window.roll)):
-            pane.setFloating(True);pane.activateWindow();roll.setFocus();APP.processEvents()
+            pane.setFloating(True);w.show_roll_in_place(pane);pane.activateWindow();roll.setFocus();APP.processEvents()
             menu=self.menu(roll.lane,{w.project.chords[0].id});before=copy.deepcopy(w.project.to_dict());parents=[]
             def inspect(d):parents.append(d.parentWidget());return QDialog.DialogCode.Rejected
             with patch.object(ProgressionManagerDialog,'exec',inspect):self.find(menu).trigger()
@@ -107,16 +109,18 @@ class InterfaceTests(unittest.TestCase):
         with patch.object(ProgressionManagerDialog,'exec',edit_then_accept):w.search_progressions({w.project.chords[0].id},w.roll)
         self.assertIn(entry,w.progression_presets);self.assertEqual(w.project.to_dict(),before);self.save.assert_called_once()
     def test_capture_form_and_application_preview_keep_inversions(self):
-        w=self.w;seen=[];ids={w.project.chords[i].id for i in (0,2,4)}
+        w=self.w;seen=[];w.project.chords=[Chord(i*3840,3840,c.root,c.quality,c.bass) for i,c in enumerate(w.project.chords[::2])]
+        ids={c.id for c in w.project.chords}
         def confirm(d):seen.append(d.value());return QDialog.DialogCode.Accepted
         with patch.object(ProgressionEntryDialog,'exec',confirm):w.capture_progression(ids)
         self.assertEqual(seen[0]['sequence'],'I/3 IVmaj7/6 iii/7');self.assertIn(seen[0],w.progression_presets)
         d=ProgressionDialog(w.project,w.project.chords[0].id,seen);self.dialogs.append(d)
         self.assertEqual(d.roman.text(),'I/3 – IVmaj7/6 – iii/7');self.assertEqual(d.resolved.text(),'C/E – Fmaj7/A – Em/B')
-    def test_settings_menu_still_opens_unfiltered_library(self):
+    def test_tools_menu_opens_unfiltered_library(self):
         seen=[]
         def inspect(d):seen.append(d.search.text());return QDialog.DialogCode.Rejected
-        action=next(a for a in self.w.findChildren(type(self.w.visibility_actions['melody'])) if a.text()=='管理和弦进行…')
+        tools=next(menu for menu in self.w.title_bar.menu.findChildren(QMenu) if menu.title()=='工具')
+        action=find_action(tools,'管理和弦进行…')
         with patch.object(ProgressionManagerDialog,'exec',inspect):action.trigger()
         self.assertEqual(seen,[''])
 

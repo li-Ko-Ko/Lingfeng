@@ -8,9 +8,8 @@ import shutil
 
 STK_PACKS=('stk-essentials','stk-colors','stk-acoustic')
 APPROVED_PACKS=(*STK_PACKS,'piano-electric','generaluser-gs','pfsynth')
-# The source tree also retains the legacy small piano pack. Greg is reproduced
-# from the pinned downloads in build_piano_packs.py before building a release.
-REPOSITORY_PACKS=(*STK_PACKS,'piano-small','generaluser-gs','pfsynth')
+# Greg is reproduced from the pinned downloads in build_piano_packs.py.
+REPOSITORY_PACKS=tuple(ident for ident in APPROVED_PACKS if ident!='piano-electric')
 SOURCE_ROOT_FILES=('README.md','CONTRIBUTING.md','CHANGELOG.md','LICENSE',
                    'main.py','requirements.txt','requirements-build.txt','build.ps1',
                    '.gitignore','.gitattributes')
@@ -23,13 +22,20 @@ PUBLIC_DOCS=(
     'docs/FORMAT.md','docs/HELP.md','docs/PROGRESSIONS.md',
     'docs/SOUNDBANKS.md','docs/THIRD_PARTY.md',
 )
-PUBLIC_SCREENSHOTS=(
+RETIRED_SCREENSHOTS=(
     'docs/screenshots/compose.png','docs/screenshots/chord-degree-shortcuts.png','docs/screenshots/spatial-score.png',
     'docs/screenshots/lyrics-rap.png','docs/screenshots/measure-selection.png',
 )
+PUBLIC_EXAMPLES=(
+    'examples/demo.lfs','examples/demo.mid','examples/lingfeng-bar-patterns.lfs',
+    'examples/lingfeng-chord-editing.lfs','examples/lingfeng-input.lfs','examples/lingfeng-layout.lfs',
+    'examples/lingfeng-lyric-bars.lfs','examples/lingfeng-lyrics.lfs','examples/lingfeng-melisma.lfs',
+    'examples/lingfeng-melisma.mid','examples/lingfeng-rap.lfs','examples/lingfeng-sections.lfs',
+    'examples/lingfeng-structure.lfs','examples/lingfeng-symbols.lfs','examples/ties-regression.lfs',
+)
 PUBLIC_SCRIPTS=(
     'scripts/audit_text.py','scripts/build_synth_packs.py','scripts/build_piano_packs.py','scripts/collect_qt_notices.py',
-    'scripts/export_help.py','scripts/package_release.py',
+    'scripts/export_help.py','scripts/import_rhythm_dictionary.py','scripts/package_release.py',
     'scripts/release_policy.py','scripts/run_regression.py','scripts/verify_audio.py',
     'scripts/verify_release.py',
 )
@@ -46,8 +52,8 @@ PRIVATE_SOURCE_TREES=('development','tests/legacy')
 SOURCE_REQUIRED_FILES=(
     'lingfeng/__init__.py','lingfeng/__main__.py','lingfeng/cli.py','lingfeng/platform/en.json',
     *PUBLIC_SCRIPTS,'tests/__init__.py','tests/test_music.py','tests/test_release_tools.py',
-    *PUBLIC_DOCS,*PUBLIC_SCREENSHOTS,
-    'assets/lingfeng.ico','assets/check.svg','native/stk_pack.cpp','examples/demo.lfs','examples/demo.mid',
+    *PUBLIC_DOCS,*PUBLIC_EXAMPLES,
+    'assets/lingfeng.ico','assets/check.svg','assets/rhythm-dictionary.json','native/stk_pack.cpp',
     'licenses/audio-source/README.md','licenses/qt-6.9.2/manifest.json',
 )
 
@@ -63,10 +69,11 @@ def _included(relative,suffixes):
     parts=relative.parts;folder=parts[0]
     if '__pycache__' in parts or any(part.startswith('.') for part in parts):return False
     if is_private_source_path(relative):return False
-    if folder=='docs':return relative.as_posix() in (*PUBLIC_DOCS,*PUBLIC_SCREENSHOTS)
+    if folder=='docs':return relative.as_posix() in PUBLIC_DOCS
+    if folder=='examples':return relative.as_posix() in PUBLIC_EXAMPLES
     if folder=='scripts':return relative.as_posix() in PUBLIC_SCRIPTS
     if folder=='tests':return len(parts)==2 and (relative.name in ('__init__.py','music_reference.py','menu_helpers.py') or relative.name.startswith('test_') and relative.suffix=='.py')
-    if folder=='assets':return relative.as_posix() in ('assets/lingfeng.ico','assets/check.svg')
+    if folder=='assets':return relative.as_posix() in ('assets/lingfeng.ico','assets/check.svg','assets/rhythm-dictionary.json')
     if folder=='native':return relative.as_posix()=='native/stk_pack.cpp'
     if folder=='lingfeng' and relative.suffix=='.json':return relative.as_posix()=='lingfeng/platform/en.json'
     if folder=='licenses':
@@ -114,13 +121,12 @@ def verify_repository_paths(root,paths):
 
 
 def prune_private_release_copies(root,destination):
-    """Remove only known private distribution copies, keeping local originals."""
+    """Remove known private and retired distribution copies, keeping local originals."""
     root,destination=Path(root).resolve(),Path(destination).resolve()
     dist=(root/'dist').resolve()
     if not dist.is_relative_to(root) or destination==dist or not destination.is_relative_to(dist):
         raise RuntimeError('Private-copy cleanup destination must be a release folder inside dist')
-    candidates=[destination/'source'/name for name in PRIVATE_SOURCE_FILES]
-    candidates.extend(destination/name for name in PRIVATE_SOURCE_FILES)
+    candidates=[destination/base/name for base in ('','source') for name in (*PRIVATE_SOURCE_FILES,*RETIRED_SCREENSHOTS)]
     candidates.extend(destination/base/name for base in ('','source') for name in PRIVATE_SOURCE_TREES)
     removed=[]
     # Validate every final target before deleting any of them.
@@ -142,8 +148,10 @@ def verify_public_release_paths(paths):
         # PyInstaller data collection must not hide local notes below _internal.
         if path.parts and path.parts[0]=='_internal':path=Path(*path.parts[1:])
         if is_private_source_path(path):raise RuntimeError('Local-only content in release: '+str(item))
-        if path.parts and path.parts[0]=='docs' and path.as_posix() not in (*PUBLIC_DOCS,*PUBLIC_SCREENSHOTS):
+        if path.parts and path.parts[0]=='docs' and path.as_posix() not in PUBLIC_DOCS:
             raise RuntimeError('Unreviewed documentation in release: '+str(item))
+        if path.parts and path.parts[0]=='examples' and path.as_posix() not in PUBLIC_EXAMPLES:
+            raise RuntimeError('Unreviewed example in release: '+str(item))
 
 
 def verify_source_tree(root,packaged):

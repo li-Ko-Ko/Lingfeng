@@ -2,7 +2,8 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox,
                                QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
-                               QPushButton, QTabWidget, QVBoxLayout, QWidget)
+                               QPushButton, QVBoxLayout, QWidget)
+from lingfeng.ui.workspace_tabs import WorkspaceTabs
 
 from lingfeng.platform.context_menu_preferences import BLOCKS, default_layout, normalize_layout, settings_dict
 from lingfeng.platform.i18n import tr
@@ -20,11 +21,11 @@ class ContextMenuSettingsDialog(QDialog):
         info = QLabel(tr('拖动调整整组顺序。勾选将该组放入子菜单，取消勾选直接显示。复制、粘贴、分割与合并始终直接显示；这些设置不会隐藏命令。'))
         info.setWordWrap(True)
         box.addWidget(info)
-        self.tabs = QTabWidget()
+        self.tabs = WorkspaceTabs()
         box.addWidget(self.tabs, 1)
         self.lists = {}
         self.details = {}
-        for kind, title in (('chord', '和弦菜单'), ('note', '音符菜单')):
+        for kind, title in (('chord', '和弦菜单'), ('note', '音符菜单'), ('drum', '节奏块菜单')):
             page = QWidget()
             page_box = QVBoxLayout(page)
             listing = QListWidget()

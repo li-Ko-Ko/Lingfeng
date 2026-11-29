@@ -70,6 +70,20 @@ class DataTests(unittest.TestCase):
             notes=data.notes_for(range(len(data.tracks)));self.assertEqual(sorted((n.start,n.duration,n.pitch) for n in notes),[(0,960,60),(0,1920,67)])
             self.assertEqual(data.meters,[(0,4,4)]);self.assertEqual(max(t.end for t in data.tracks),1920)
 
+    def test_midi_section_markers_follow_intra_bar_onsets_and_range(self):
+        from tests.test_music import read_midi as read_raw_events
+        p=Project()
+        p.measures[0].set_section_points([(320,'intro'),(960,'verse'),(1440,'chorus')])
+        p.measures[1].section='bridge'
+        self.assertEqual(bounds(p,'section',section=1),(960,1440))
+        with tempfile.TemporaryDirectory(dir='tmp') as tmp:
+            path=Path(tmp)/'sections.mid'
+            for start,end,expected in [(0,p.end,[(320,'intro'),(960,'verse'),(1440,'chorus'),(3840,'bridge')]),
+                                       (960,3840,[(0,'verse'),(480,'chorus')])]:
+                export_midi(p,path,'melody',start,end)
+                conductor=read_raw_events(path)[2][0]
+                self.assertEqual([(tick,payload.decode()) for tick,_,kind,payload in conductor if kind==6],expected)
+
     def test_progression_crosses_meter_with_one_starting_tonic(self):
         p=Project();p.change_meter(1,3,4);p.set_context([[3840,p.end]],tonic=53);p.fill_chord_gaps()
         ids=apply(p,p.chords[0].id,'I ii7 V7 Imaj7',False,'block',83)
@@ -148,7 +162,7 @@ class InterfaceTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.w.dirty=False;cls.w.close();cls.w.deleteLater();APP.processEvents();cls.prefs.stop()
     def setUp(self):
-        w=self.w;w.replace_project(Project());w.switch_workspace('compose');w.melody_window.setFloating(False);w.harmony_window.setFloating(False);w.visibility_actions['melody'].setChecked(True);w.visibility_actions['chords'].setChecked(True);APP.processEvents()
+        w=self.w;w.replace_project(Project());w.switch_workspace('compose');w.melody_window.setFloating(False);w.visibility_actions['harmony'].setChecked(False);w.visibility_actions['melody'].setChecked(True);w.visibility_actions['chords'].setChecked(True);w.activateWindow();w.roll.setFocus();APP.processEvents()
 
     def test_nc_coverage_after_ui_note_changes_and_undo(self):
         w=self.w;r=w.harmony_window.roll
@@ -182,6 +196,20 @@ class InterfaceTests(unittest.TestCase):
                 else:self.assertGreaterEqual(d.range.findData('section'),0);self.assertEqual(d.options()['end'],w.project.end)
                 if format=='mp3':self.assertEqual(d.mode.count(),2)
             finally:d.deleteLater()
+
+    def test_export_range_lists_beat_positions_for_partial_bar_sections(self):
+        w=self.w
+        w.project.measures[0].set_section_points([(0,'intro'),(320,'verse'),(960,'chorus')])
+        w.project.measures[2].section='bridge'
+        dialog=ExportDialog(w,'midi')
+        try:
+            self.assertEqual([dialog.section.itemText(i) for i in range(dialog.section.count())],
+                             ['intro · 1.1–1.1+1/3','verse · 1.1+1/3–1.2','chorus · 1.2–3.1','bridge · 3–8'])
+            dialog.range.setCurrentIndex(dialog.range.findData('section'))
+            dialog.section.setCurrentIndex(1)
+            options=dialog.options()
+            self.assertEqual((options['start'],options['end']),(320,960))
+        finally:dialog.deleteLater()
 
     def test_off_grid_note_drag_and_keyboard_snap_absolute_onset(self):
         w=self.w;p=Project();p.notes=[Note(130,240,60)];w.replace_project(p);r=w.roll;r.grid=240;r.selected_ids={p.notes[0].id};r.gesture_notes=copy.deepcopy(r.notes)

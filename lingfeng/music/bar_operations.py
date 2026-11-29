@@ -8,6 +8,7 @@ def deletion_has_content(project,bars):
     cuts=[project.starts[i:i+2] for i in bars]
     hit=lambda a,b:any(a<end and b>start for start,end in cuts)
     return (any(hit(n.start,n.end) for n in project.notes+project.instrument_notes+project.harmony_notes())
+            or any(hit(block.start,block.end) for block in project.drum_blocks)
             or any(hit(e['tick'],e['tick']+max(1,e.get('duration',0))) for track in (0,1) for e in events(lyric_track(project,track)))
             or any(hit(s['start'],s['end']) for s in project.notation.get('symbols',[]))
             or any(project.measures[i].section for i in bars)
@@ -32,6 +33,8 @@ def delete_bars(project,bars):
         return [(max(start,a),min(end,b),dest-a) for a,b,dest in segments if max(start,a)<min(end,b)]
     def position(t):
         return sum(max(0,min(t,b)-a) for a,b,dest in segments)
+    from lingfeng.music.drums import remap_blocks
+    project.drum_blocks = remap_blocks(project,project.drum_blocks, pieces)
     def bar_position(i):return sum(k<i for k in kept)
     for track in (0, 1):
         notes=[]

@@ -1,7 +1,7 @@
 """Context-aware chord spelling, separate from the configurable creation-grid spelling."""
 from dataclasses import dataclass
 from functools import lru_cache
-from lingfeng.music.model import MODES, MAJOR, SHARP, QUALITIES
+from lingfeng.music.model import SPELLING_SCALES, MAJOR, SHARP, QUALITIES
 
 LETTERS='CDEFGAB'
 NATURALS=(0,2,4,5,7,9,11)
@@ -24,10 +24,15 @@ class Tone:
 @lru_cache(maxsize=72)
 def scale_tones(tonic,mode):
     """Choose the ordinary seven-letter signature without needless doubles."""
-    tonic%=12;options=[]
+    return spell_scale(tonic%12,SPELLING_SCALES[mode])
+
+
+@lru_cache(maxsize=84)
+def spell_scale(tonic,intervals):
+    options=[]
     for letter,natural in enumerate(NATURALS):
         if abs(accidental(tonic,natural))>1:continue
-        tones=tuple(Tone((letter+i)%7,accidental((tonic+offset)%12,NATURALS[(letter+i)%7])) for i,offset in enumerate(MODES[mode]))
+        tones=tuple(Tone((letter+i)%7,accidental((tonic+offset)%12,NATURALS[(letter+i)%7])) for i,offset in enumerate(intervals))
         cost=(sum(max(0,abs(t.alteration)-1) for t in tones),sum(abs(t.alteration) for t in tones),tones[0].name!=SHARP[tonic])
         options.append((cost,tones))
     return min(options,key=lambda entry:entry[0])[1]
@@ -37,7 +42,7 @@ def fallback(pc,flat=False):
     return Tone(LETTERS.index(text[0]),text.count('#')-text.count('b'))
 
 def tone_for(pitch,context,chord=None):
-    pcs=tuple((context.tonic+offset)%12 for offset in MODES[context.mode])
+    pcs=tuple((context.tonic+offset)%12 for offset in SPELLING_SCALES[context.mode])
     tones=scale_tones(context.tonic%12,context.mode)
     if pitch%12 in pcs:return tones[pcs.index(pitch%12)]
     symbol=chord.display_symbol if chord is not None else None

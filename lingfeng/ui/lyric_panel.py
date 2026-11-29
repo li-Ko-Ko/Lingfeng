@@ -2,7 +2,8 @@
 from fractions import Fraction
 from PySide6.QtCore import Signal,QTimer,Qt
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QLabel,QComboBox,QPushButton,
-    QPlainTextEdit,QSpinBox,QDialog,QDialogButtonBox,QTreeWidget,QTreeWidgetItem,QHeaderView,QScrollArea,QFrame,QTabWidget)
+    QPlainTextEdit,QSpinBox,QDialog,QDialogButtonBox,QTreeWidget,QTreeWidgetItem,QHeaderView,QScrollArea,QFrame)
+from lingfeng.ui.workspace_tabs import WorkspaceTabs
 from lingfeng.platform.i18n import tr
 from lingfeng.music.model import PPQ, MELODY_NAMES, uid
 from lingfeng.engraving.lyrics import sections, events, belongs, plan_range, apply_range, delete_section, matching_issues, melody_onsets, range_source, delete_range, lyric_track, edit_lyric_track
@@ -188,7 +189,7 @@ class LyricsGateDialog(QDialog):
     def __init__(self,owner):
         super().__init__(owner);self.setWindowTitle(tr('歌词匹配检查'));self.resize(760,650)
         box=QVBoxLayout(self);intro=QLabel(tr('歌词与起点匹配存在错误。请调整歌词或小节范围，允许少填；用 * 跳过起点、_ 与前音连音，或删除该段。'));intro.setWordWrap(True);box.addWidget(intro)
-        tabs=QTabWidget();box.addWidget(tabs)
+        tabs=WorkspaceTabs();box.addWidget(tabs)
         self.panels=[LyricsPanel(owner,track) for track in (0,1)]
         for panel in self.panels:
             tabs.addTab(panel,panel.title())

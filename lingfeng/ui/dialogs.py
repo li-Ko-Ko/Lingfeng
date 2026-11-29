@@ -2,11 +2,12 @@ from lingfeng.platform.i18n import tr
 import copy
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog,QFormLayout,QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit,QDialogButtonBox,QLabel,QVBoxLayout,QHBoxLayout,QPlainTextEdit,QCheckBox,QListWidget,QListWidgetItem,QAbstractItemView,QPushButton,QMessageBox
-from lingfeng.music.model import Note, Chord, PPQ, QUALITIES, PATTERNS, SHARP, MODES, pitch_name, degree_text
+from lingfeng.music.model import Note, Chord, PPQ, QUALITIES, PATTERNS, SHARP, MODES, MODE_NAMES_ZH, pitch_name, degree_text
+from lingfeng.platform.chord_preferences import display_context
 
 
 class MarkerDialog(QDialog):
-    def __init__(self,project,index,parent=None,inserting=False,bars=None):
+    def __init__(self,project,index,parent=None,inserting=False,bars=None,kind=None):
         super().__init__(parent);self.setWindowTitle(tr('插入小节') if inserting else tr('第 {0} 小节标记', index + 1))
         form=QFormLayout(self);form.setSpacing(12)
         from lingfeng.ui.controls import SizeControl
@@ -14,21 +15,28 @@ class MarkerDialog(QDialog):
         if inserting:
             self.count=SizeControl(1,1,max(1,1000-len(project.measures)));self.count.setSuffix('');form.addRow(tr('小节数量'),self.count)
         source=min(index,len(project.measures)-1);m=project.measures[source];c=project.context_at(project.starts[source])
-        from lingfeng.ui.theme import roll_pitch_name, roll_degree_text
-        self.tonic=QComboBox()
-        for pitch in range(21,109):self.tonic.addItem(roll_degree_text(pitch,c.tonic,c.mode)+' · '+roll_pitch_name(pitch),pitch)
-        self.tonic.setCurrentIndex(self.tonic.findData(c.tonic));form.addRow(tr('主音（1 =）'),self.tonic)
-        self.mode=QComboBox()
-        for mode in MODES:self.mode.addItem(mode,mode)
-        self.mode.setCurrentIndex(self.mode.findData(c.mode));form.addRow(tr('调式'),self.mode)
-        self.tonic.currentIndexChanged.connect(self.update_modes);self.update_modes()
-        self.numerator=SizeControl(m.numerator,1,16);self.numerator.setSuffix('');form.addRow(tr('拍号 · 分子'),self.numerator)
-        self.denominator=QComboBox()
-        for d in (2,4,8,16):self.denominator.addItem(str(d),d)
-        self.denominator.setCurrentIndex(self.denominator.findData(m.denominator));form.addRow(tr('拍号 · 分母'),self.denominator)
+        self.kind = kind
+        if kind != 'meter':
+            from lingfeng.ui.theme import roll_pitch_name, roll_degree_text
+            self.tonic=QComboBox()
+            for pitch in range(21,109):self.tonic.addItem(roll_degree_text(pitch,c.tonic,c.mode)+' · '+roll_pitch_name(pitch),pitch)
+            self.tonic.setCurrentIndex(self.tonic.findData(c.tonic));form.addRow(tr('调式主音'),self.tonic)
+            self.mode=QComboBox()
+            for mode in MODES:self.mode.addItem(mode,mode)
+            self.mode.setCurrentIndex(self.mode.findData(c.mode));form.addRow(tr('调式'),self.mode)
+            self.tonic.currentIndexChanged.connect(self.update_modes);self.update_modes()
+        if kind != 'key':
+            self.numerator=SizeControl(m.numerator,1,16);self.numerator.setSuffix('');form.addRow(tr('拍号 · 分子'),self.numerator)
+            self.denominator=QComboBox()
+            for d in (2,4,8,16):self.denominator.addItem(str(d),d)
+            self.denominator.setCurrentIndex(self.denominator.findData(m.denominator));form.addRow(tr('拍号 · 分母'),self.denominator)
         bars=bars or [index]
-        if not inserting:self.setWindowTitle(tr('设置所选小节拍号与调性'))
+        if not inserting:
+            title = {'meter': tr('设置所选小节拍号'), 'key': tr('设置所选小节调号')}
+            self.setWindowTitle(title.get(kind, tr('设置所选小节拍号与调性')))
         text=tr('新小节独立标记；后方原有小节保留原标记。跨越插入点的音符和和弦分开，插入处留空。') if inserting else tr('应用到 {0} 个小节：{1}。未选小节保留原设置；相同标记只显示一次。改变拍号会顺延后续音乐。',len(bars),', '.join(str(i+1) for i in bars))
+        if kind:
+            text = tr('应用到第 {0} 小节。', ', '.join(str(i+1) for i in bars))
         info=QLabel(text);info.setWordWrap(True);form.addRow(info)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);form.addRow(buttons);self.setMinimumWidth(360)
@@ -42,10 +50,16 @@ class MarkerDialog(QDialog):
         for i in range(self.mode.count()):
             mode=self.mode.itemData(i)
             degrees='  '.join(degree_text(tonic+offset,tonic,unicode=False,mode=mode)+':'+names[(tonic+offset)%12] for offset in MODES[mode])
-            self.mode.setItemText(i,mode+' · '+degrees)
+            self.mode.setItemText(i,tr(MODE_NAMES_ZH[mode])+' · '+degrees)
         self.mode.setMinimumContentsLength(48)
 
-    def value(self):return dict(tonic=self.tonic.currentData(),mode=self.mode.currentData(),numerator=self.numerator.value(),denominator=self.denominator.currentData())
+    def value(self):
+        settings = {}
+        if self.kind != 'meter':
+            settings.update(tonic=self.tonic.currentData(), mode=self.mode.currentData())
+        if self.kind != 'key':
+            settings.update(numerator=self.numerator.value(), denominator=self.denominator.currentData())
+        return settings
 
 
 from lingfeng.ui.sound_dialog import SoundSettingsDialog
@@ -220,7 +234,7 @@ class ChordDialog(QDialog):
 
     def update_root_labels(self):
         from lingfeng.ui.theme import pitch_class_choices
-        context=self.project.context_at(round(self.start.value()*PPQ))
+        context=display_context(self.project.context_at(round(self.start.value()*PPQ)))
         for combo in (self.root,self.bass):
             selected=combo.currentData();blocked=combo.blockSignals(True);combo.clear()
             for label,pc in pitch_class_choices(context.tonic,context.mode):combo.addItem(label,pc)
@@ -231,7 +245,7 @@ class ChordDialog(QDialog):
         if self.quality.currentIndex()<0:return
         chord=self.value()
         if hasattr(chord,'_instrument_analysis'):del chord._instrument_analysis
-        self.preview.setText(roman_label(self.project,chord)+'   '+contextual_chord_name(self.project,chord))
+        self.preview.setText(roman_label(self.project,chord,roll=True)+'   '+contextual_chord_name(self.project,chord))
 
     def update_patterns(self):
         from lingfeng.music.rhythm import supports
@@ -247,7 +261,7 @@ class ChordMarkerDialog(QDialog):
         form=QFormLayout(self);form.setSpacing(14)
         from lingfeng.ui.theme import pitch_class_choices
         from lingfeng.music.chord_operations import quality_items
-        context=project.context_at(chord.start)
+        context=display_context(project.context_at(chord.start))
         self.root=QComboBox();self.bass=QComboBox();self.quality=QComboBox()
         self.bass.addItem(tr('跟随根音'),None)
         for label,pc in pitch_class_choices(context.tonic,context.mode):
@@ -272,7 +286,7 @@ class ChordMarkerDialog(QDialog):
     def update_preview(self):
         from lingfeng.music.chord_operations import roman_label, contextual_chord_name
         symbol=Chord(self.chord.start,self.chord.duration,**self.value())
-        self.preview.setText(roman_label(self.project,symbol)+'   '+contextual_chord_name(self.project,symbol))
+        self.preview.setText(roman_label(self.project,symbol,roll=True)+'   '+contextual_chord_name(self.project,symbol))
 
 
 class ChordPreferenceDialog(QDialog):

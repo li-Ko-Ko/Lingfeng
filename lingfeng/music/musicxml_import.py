@@ -22,7 +22,7 @@ _LIMIT = 32 * 1024 * 1024
 _STEPS = dict(zip('CDEFGAB', (0, 2, 4, 5, 7, 9, 11)))
 _KEYS = {'major': ('Ionian', 0), 'ionian': ('Ionian', 0), 'dorian': ('Dorian', 2),
          'phrygian': ('Phrygian', 4), 'lydian': ('Lydian', 5), 'mixolydian': ('Mixolydian', 7),
-         'minor': ('Aeolian', 9), 'aeolian': ('Aeolian', 9)}
+         'minor': ('Aeolian', 9), 'aeolian': ('Aeolian', 9), 'locrian': ('Locrian', 11)}
 _BEAT_UNITS = {'whole': 4, 'half': 2, 'quarter': 1, 'eighth': Fraction(1, 2),
                '16th': Fraction(1, 4), '32nd': Fraction(1, 8), '64th': Fraction(1, 16)}
 _KINDS = {

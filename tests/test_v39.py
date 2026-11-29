@@ -84,12 +84,14 @@ class QualityTests(unittest.TestCase):
 
 class DialogTests(unittest.TestCase):
     def test_roots_start_at_one_in_every_key_and_mode(self):
+        from lingfeng.music.model import MODE_MAJOR_OFFSETS
         for tonic in range(12):
             for mode in MODES:
                 p=Project();p.contexts=[Context(0,p.end,48+tonic,mode)];d=ChordDialog(Chord(0,PPQ,58,bass=4),p)
                 try:
-                    self.assertEqual(d.root.itemData(0),tonic);self.assertTrue(d.root.itemText(0).startswith('1 · '))
-                    self.assertEqual([d.root.itemData(i) for i in range(12)],[(tonic+i)%12 for i in range(12)])
+                    first=(tonic-MODE_MAJOR_OFFSETS[mode])%12
+                    self.assertEqual(d.root.itemData(0),first);self.assertTrue(d.root.itemText(0).startswith('1 · '))
+                    self.assertEqual([d.root.itemData(i) for i in range(12)],[(first+i)%12 for i in range(12)])
                     self.assertEqual(d.root.currentData(),10);self.assertEqual(d.bass.currentData(),4)
                 finally:d.close();d.deleteLater()
 
@@ -99,7 +101,7 @@ class DialogTests(unittest.TestCase):
         try:
             d.root.setCurrentIndex(d.root.findData(10));d.bass.setCurrentIndex(d.bass.findData(4))
             d.regenerate.setChecked(False);d.start.setValue(4)
-            self.assertEqual(d.root.itemText(0),'1 · D');self.assertEqual(d.root.currentData(),10)
+            self.assertEqual(d.root.itemText(0),'1 · C');self.assertEqual(d.root.currentData(),10)
             self.assertEqual(d.bass.currentData(),4);self.assertFalse(d.regenerate.isChecked())
         finally:d.close();d.deleteLater()
 

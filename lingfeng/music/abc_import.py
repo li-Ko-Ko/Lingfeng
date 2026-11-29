@@ -1,26 +1,36 @@
 """Import one written ABC tune, retaining independent voice timelines."""
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from fractions import Fraction
 from pathlib import Path
 
 from lingfeng.engraving.lyrics import LYRIC_TRACK_KEYS
 from lingfeng.music.abc_sections import imported_section, normalize_section_mappings, section_key, section_lookup
-from lingfeng.music.model import Chord, Context, MELODY_NAMES, Measure, Note, PATTERNS, PPQ, Project, QUALITIES
+from lingfeng.music.model import (Chord, Context, MELODY_NAMES, MODE_MAJOR_OFFSETS, Measure, Note,
+                                 PATTERNS, PPQ, Project, VARIANT_BASE_MODES)
+from lingfeng.music.chord_aliases import NO_CHORD, parse_symbol
 from lingfeng.platform.i18n import tr
 
 
 _WHOLE = 4 * PPQ
+PARTIAL_MEASURE_INSTRUCTION = 'lingfeng-partial-measure'
 _PITCHES = dict(zip('CDEFGAB', (0, 2, 4, 5, 7, 9, 11)))
 _SHARPS = 'FCGDAEB'
 _FLATS = _SHARPS[::-1]
 _MODE_KEYS = {
-    'maj': ('Ionian', 0), 'ion': ('Ionian', 0), 'dor': ('Dorian', 2),
-    'phr': ('Phrygian', 4), 'lyd': ('Lydian', 5), 'mix': ('Mixolydian', 7),
-    'm': ('Aeolian', 9), 'min': ('Aeolian', 9), 'aeo': ('Aeolian', 9),
-    'loc': ('Locrian', 11),
+    'maj': 'Ionian', 'ion': 'Ionian', 'dor': 'Dorian', 'phr': 'Phrygian',
+    'lyd': 'Lydian', 'mix': 'Mixolydian', 'm': 'Aeolian', 'min': 'Aeolian',
+    'aeo': 'Aeolian', 'loc': 'Locrian', 'harmonic_minor': 'Harmonic minor',
+    'phrygian_dominant': 'Phrygian dominant',
 }
+_MODE_PATTERN = (r'harmonic[_ -]minor|phrygian[_ -]dominant|'
+                 r'maj(?:or)?|ion(?:ian)?|dor(?:ian)?|phr(?:ygian)?|lyd(?:ian)?|'
+                 r'mix(?:olydian)?|min(?:or)?|aeo(?:lian)?|loc(?:rian)?|m')
+_KEY_ANNOTATION = re.compile(
+    rf'[\^_<>]?\s*Key\s*:\s*([A-G][#b]?)(?:\s*:?\s*({_MODE_PATTERN}))?', re.IGNORECASE
+)
 _DURATION = r'(?:\d+(?:/\d+|/+)?|/\d+|/+)?'
 _NOTE = re.compile(r'(\^\^?|__?|=)?([A-Ga-g])([,\']*)(' + _DURATION + ')')
 _REST = re.compile(r'([zxZXy])(' + _DURATION + ')')
@@ -34,12 +44,11 @@ _TOKEN = re.compile(
     r'(?P<note>' + _NOTE.pattern + r')|(?P<rest>' + _REST.pattern + r')|'
     r'(?P<tie>-)|(?P<skip>\{[^}]*\}|![^!]*!|\+[^+]+\+|[.~HLMOPSTuv()\\$!\s])'
 )
-_CHORD = re.compile(r'([A-Ga-g])(#{1,2}|b{1,2})?(.*?)(?:/([A-Ga-g])(#{1,2}|b{1,2})?)?')
-_NO_CHORD = frozenset(('N.C.', 'N.C', 'NC', 'N', 'X', '?'))
 _SECTION = re.compile(
     r'(?i)(intro|verse|pre[- ]?chorus|chorus|link|solo|refrain|tag|post[- ]?chorus|'
     r'super[- ]?chorus|coda|outro|interlude|bridge)(?:[ -]+\d+)?'
 )
+_SECTION_ANNOTATION = re.compile(r'[\^_<>@]?\s*section\s*:\s*(.+)', re.IGNORECASE)
 
 
 def _text(value):
@@ -72,18 +81,15 @@ def _key(text):
     if re.match(r'(?i)^none(?:\s|$)', text):
         return 48, 'Ionian', {}
     match = re.fullmatch(
-        r'([A-G])([#b]?)(?:\s*(maj(?:or)?|ion(?:ian)?|dor(?:ian)?|phr(?:ygian)?|'
-        r'lyd(?:ian)?|mix(?:olydian)?|min(?:or)?|aeo(?:lian)?|loc(?:rian)?|m))?'
-        r'((?:\s.*)?)', text, re.IGNORECASE
+        rf'([A-G])([#b]?)(?:\s*:?\s*({_MODE_PATTERN}))?((?:\s.*)?)', text, re.IGNORECASE
     )
     if not match:
         raise ValueError(tr('ABC 调号不受支持：{0}', text))
     letter, accidental, suffix, modifiers = match.groups()
     letter = letter.upper()
-    mode = (suffix or '').lower()
-    mode, relative = _MODE_KEYS.get(mode if mode == 'm' else mode[:3] or 'maj', ('', 0))
-    if not mode or mode == 'Locrian':
-        raise ValueError(tr('ABC 调号不受支持：{0}', text))
+    slug = re.sub(r'[ -]', '_', (suffix or 'maj').lower())
+    mode = _MODE_KEYS[slug if '_' in slug else slug[:3]]
+    relative = MODE_MAJOR_OFFSETS[mode]
     tonic = (_PITCHES[letter] + accidental.count('#') - accidental.count('b')) % 12
     major_letter = 'CDEFGAB'[('CDEFGAB'.index(letter) - (0, 2, 4, 5, 7, 9, 11).index(relative)) % 7]
     count = 'FCGDAEB'.index(major_letter) - 1
@@ -95,6 +101,10 @@ def _key(text):
         for index, name in enumerate(_SHARPS if count > 0 else _FLATS)
         if index < abs(count)
     }
+    if mode in VARIANT_BASE_MODES:
+        raised_degree = 7 if mode == 'Harmonic minor' else 3
+        raised_letter = 'CDEFGAB'[('CDEFGAB'.index(letter) + raised_degree - 1) % 7]
+        signature[raised_letter] = signature.get(raised_letter, 0) + 1
     if re.search(r'\bexp\b', modifiers):
         signature.clear()
     for acc, note in re.findall(r'(\^\^?|__?|=)([A-Ga-g])', modifiers):
@@ -130,6 +140,8 @@ class AbcVoice:
     meters: dict = field(default_factory=dict)
     keys: dict = field(default_factory=dict)
     lengths: dict = field(default_factory=dict)
+    final_bar: int | None = None
+    partial_bars: set = field(default_factory=set)
     full_rests: set = field(default_factory=set)
     accidentals: dict = field(default_factory=dict)
     accidental_scope: str = 'octave'
@@ -216,7 +228,9 @@ class AbcVoice:
             self.keys[(self.bar, self.offset)] = self.key[:2]
             self.accidentals.clear()
         elif name == 'P' and value:
-            self.sections[self.bar] = value
+            self.sections[self.bar, self.offset] = _text(value)
+        elif name == 'I' and value == PARTIAL_MEASURE_INSTRUCTION and not self.offset:
+            self.partial_bars.add(self.bar)
         elif name == 'w':
             self.apply_lyrics(value)
 
@@ -255,6 +269,7 @@ class AbcData:
     sections: dict
     section_candidates: dict = field(default_factory=dict)
     native: bool = False
+    annotated_keys: dict = field(default_factory=dict)
 
     def section_labels(self):
         return dict.fromkeys((*self.sections.values(), *self.section_candidates.values(),
@@ -266,7 +281,8 @@ class AbcData:
             return any(re.search(r'\b' + word + r'\b', label) for word in keywords)
 
         playable = [v for v in self.voices.values() if v.notes]
-        chords = next((v.id for v in self.voices.values() if matches(v, ('chord', 'chords', 'harmony', 'accompaniment'))), None)
+        chords = next((v.id for v in self.voices.values() if (v.bar_count or v.symbols)
+                       and matches(v, ('chord', 'chords', 'harmony', 'accompaniment'))), None)
         melodic = [v for v in playable if v.id != chords]
         vocal = next((v.id for v in melodic if matches(v, ('vocal', 'voice', 'lead'))), None)
         instrument = next((v.id for v in melodic if matches(v, ('ins', 'inst', 'instrument', 'instrumental'))), None)
@@ -279,7 +295,7 @@ class AbcData:
                     sections=True, pattern='block')
 
 
-def _music(voice, source, get_voice):
+def _music(voice, source, get_voice, annotated_keys):
     voice.line_onsets = []
     at = 0
     while at < len(source):
@@ -297,9 +313,26 @@ def _music(voice, source, get_voice):
                 voice.apply_field(name, value.strip())
         elif kind == 'bar':
             voice.barline()
+            if value == '|]':
+                voice.final_bar = voice.bar - 1
         elif kind == 'label':
+            section = _SECTION_ANNOTATION.fullmatch(value[1:-1].strip())
+            if section:
+                voice.sections[voice.bar, voice.offset] = _text(section[1].strip())
+                continue
             label = value[1:-1].strip().replace('♭', 'b').replace('♯', '#')
-            if re.match(r'^[A-G][#b]{0,2}(?=[^a-z]|m|a(?:dd|ug)|d(?:im)|sus|no|omit|$)', label) or label.upper() in _NO_CHORD:
+            annotation = _KEY_ANNOTATION.fullmatch(label)
+            if annotation:
+                # Sheet Sage prints tonal centers as text over a staff in K:none.
+                # Applying these as key signatures would change the written pitches.
+                key = _key(annotation[1] + (annotation[2] or ''))[:2]
+                position = voice.bar, voice.offset
+                if position in annotated_keys and annotated_keys[position] != key:
+                    raise ValueError(tr('ABC 音轨在第 {0} 小节的调号不同。', voice.bar+1))
+                annotated_keys[position] = key
+                continue
+            if (label.upper() in NO_CHORD or parse_symbol(label) is not None
+                    or re.match(r'^[A-G][#b]{0,2}(?=[^a-z]|m|a(?:dd|ug)|d(?:im)|sus|no|omit|$)', label)):
                 voice.symbols[voice.bar, voice.offset] = label
         elif kind == 'tuplet':
             parts = (value[1:].split(':') + ['', ''])[:3]
@@ -355,7 +388,7 @@ def parse_abc(source, fallback_title=''):
     """Parse a tune written for the standard melodic and harmony ABC voices."""
     title, author, bpm = '', '', 120
     meter, unit, key = (4, 4), None, _key('C')
-    voices, sections, section_candidates = {}, {}, {}
+    voices, sections, section_candidates, annotated_keys = {}, {}, {}, {}
     header, index_seen, voice = True, False, None
     accidental_scope, native, standard_version = None, False, False
 
@@ -399,7 +432,7 @@ def parse_abc(source, fallback_title=''):
                 explicit = re.match(r'(?i)section\s*:\s*(.+)', comment)
                 bar = voice.bar if voice else 0
                 if explicit or _SECTION.fullmatch(comment) or (native and comment):
-                    sections[bar] = explicit[1] if explicit else comment
+                    sections[bar, voice.offset if voice else 0] = explicit[1] if explicit else comment
                 elif comment and (not voice or voice.offset == 0):
                     section_candidates[bar] = comment
                 continue
@@ -443,16 +476,16 @@ def parse_abc(source, fallback_title=''):
                 for item in voices.values():
                     item.meter, item.unit = meter, unit or Fraction(1, 16 if Fraction(*meter) < Fraction(3, 4) else 8)
             header = False
-            voice = _music(voice or next(iter(voices.values()), None) or get_voice('1'), line, get_voice)
+            voice = _music(voice or next(iter(voices.values()), None) or get_voice('1'), line, get_voice, annotated_keys)
         except (ValueError, ZeroDivisionError, OverflowError) as exc:
             raise ValueError(tr('ABC 第 {0} 行：{1}', line_number, str(exc))) from exc
-    voices = {ident: v for ident, v in voices.items() if v.bar_count or v.symbols}
+    voices = {ident: v for ident, v in voices.items() if v.bar_count or v.symbols or v.keys or v.sections}
     if not voices or not any(v.notes or v.symbols for v in voices.values()):
         raise ValueError(tr('ABC 文件没有可导入的音符或和弦。'))
     if not 20 <= bpm <= 300:
         raise ValueError(tr('ABC 速度超出 20–300 BPM 范围。'))
     return AbcData(title or fallback_title or tr('未命名作品'), author, bpm, meter, key, voices,
-                   sections, section_candidates, native)
+                   sections, section_candidates, native, annotated_keys)
 
 
 def read_abc(path):
@@ -468,6 +501,30 @@ def read_abc(path):
     return parse_abc(source, path.stem)
 
 
+def _shared_bar_meter(voices, bar, length, denominator):
+    # Independent voices ending on the same barline can establish an omitted
+    # meter change. Whole-bar rests and symbol-only voices give no duration.
+    durations = []
+    for voice in voices:
+        duration = voice.offset if voice.bar == bar else voice.lengths.get(bar)
+        if duration:
+            durations.append(duration)
+    if len(durations) < 2 or any(duration != length for duration in durations):
+        return None
+    denominator = max(denominator, length.denominator)
+    numerator = length * denominator
+    if denominator in (2, 4, 8, 16) and numerator.denominator == 1 and numerator <= 16:
+        return int(numerator), denominator
+    return None
+
+
+def _shared_written_ticks(voices, bar):
+    lengths = {voice.lengths.get(bar) for voice in voices}
+    if len(lengths) == 1 and None not in lengths:
+        return round(lengths.pop() * _WHOLE)
+    return 0
+
+
 def _timing(data, selected, count, sections):
     meters, key_changes = {}, {}
     for voice in selected:
@@ -479,29 +536,107 @@ def _timing(data, selected, count, sections):
             if time in key_changes and key_changes[time] != key:
                 raise ValueError(tr('ABC 音轨在第 {0} 小节的调号不同。', time[0]+1))
             key_changes[time] = key
+    # A conductor voice may carry the only written key change. If unselected
+    # voices disagree, preserve the selected voices' tonality at that point.
+    other_keys = {}
+    selected_ids = {voice.id for voice in selected}
+    for voice in data.voices.values():
+        if voice.id not in selected_ids:
+            for time, key in voice.keys.items():
+                other_keys.setdefault(time,set()).add(key)
+    shared_keys = {time: next(iter(values)) for time, values in other_keys.items() if len(values)==1}
     measures = []
     meter = data.meter
     for bar in range(count):
         meter = meters.get(bar, meter)
-        measures.append(Measure(*meter, section=sections.get(bar, '')))
+        measures.append(Measure(*meter))
+    voice_counts = [(voice, voice.bar_count) for voice in data.voices.values()]
+    # The interchange writer marks explicitly shortened internal bars. All
+    # voices reaching the bar must still agree on its written duration.
+    partial_bars = set().union(*(voice.partial_bars for voice, _ in voice_counts))
+    for bar in partial_bars:
+        if bar < count:
+            ticks = _shared_written_ticks([voice for voice, bars in voice_counts if bars > bar], bar)
+            if 0 < ticks < measures[bar].nominal_ticks:
+                measures[bar].actual_ticks = ticks
     first_lengths = [voice.lengths.get(0, Fraction(0)) for voice in selected]
     pickup = max(first_lengths, default=Fraction(0))
-    if count > 1 and 0 < pickup < Fraction(*meters.get(0, data.meter)) and not any(0 in v.full_rests for v in selected):
+    if (count > 1 and measures[0].actual_ticks is None and 0 < pickup < Fraction(*meters.get(0, data.meter))
+            and not any(0 in v.full_rests for v in selected)):
         if pickup.denominator <= 16:
             denominator = max(pickup.denominator, measures[0].denominator)
             measures[0].numerator = int(pickup * denominator)
             measures[0].denominator = denominator
+    tail = Fraction(0)
+    for voice in selected:
+        for bar, length in (*voice.lengths.items(), (voice.bar, voice.offset)):
+            if bar >= count:
+                continue
+            capacity = Fraction(measures[bar].nominal_ticks, _WHOLE)
+            if length <= capacity:
+                continue
+            if bar < count - 1 and bar not in meters:
+                measure = measures[bar]
+                local_meter = _shared_bar_meter(data.voices.values(), bar, length, measure.denominator)
+                if local_meter:
+                    measure.numerator, measure.denominator = local_meter
+                    continue
+            # Some transcribers put all trailing rest time before the final barline.
+            if bar != count - 1 or any(note.bar == bar and note.offset + note.duration > capacity
+                                       for note in voice.notes):
+                raise ValueError(tr('ABC 音轨 {0} 的第 {1} 小节超过拍号长度。', voice.name, bar+1))
+            tail = max(tail, length - capacity)
+    if tail:
+        full_bars, remainder = divmod(tail, Fraction(*meter))
+        if count + full_bars + bool(remainder) > 1000:
+            raise ValueError(tr('ABC 小节数量超过 1000。'))
+        measures.extend(Measure(*meter) for _ in range(full_bars))
+        if remainder:
+            # Match the exact end where the project's supported meters allow it.
+            denominator = max(meter[1], remainder.denominator)
+            numerator = remainder * denominator
+            if denominator in (2, 4, 8, 16) and numerator.denominator == 1 and numerator <= 16:
+                measures.append(Measure(int(numerator), denominator))
+            else:
+                measures.append(Measure(*meter))
     starts = [0]
     for measure in measures:
         starts.append(starts[-1] + measure.ticks)
-    for voice in selected:
-        for bar, length in (*voice.lengths.items(), (voice.bar, voice.offset)):
-            if bar < count and length > Fraction(measures[bar].ticks, _WHOLE):
-                raise ValueError(tr('ABC 音轨 {0} 的第 {1} 小节超过拍号长度。', voice.name, bar+1))
+    if not tail:
+        # A terminal barline closes the written span, including trailing rests.
+        # Check every voice reaching this bar, even when importing a single part.
+        bar = count - 1
+        voices = [voice for voice in data.voices.values() if voice.bar_count >= count]
+        if voices and all(voice.bar_count == count and voice.final_bar == bar for voice in voices):
+            ticks = _shared_written_ticks(voices, bar)
+            end = starts[bar] + ticks
+            if 0 < ticks < measures[bar].ticks and all(
+                    starts[n.bar] + round((n.offset + n.duration) * _WHOLE) <= end
+                    for voice in data.voices.values() for n in voice.notes):
+                measures[bar].actual_ticks = ticks
+                starts[-1] = end
+    by_bar = {}
+    for (bar, offset), name in sections.items():
+        if bar >= count:
+            continue
+        tick = starts[bar] + round(offset * _WHOLE)
+        if tick < starts[-1]:
+            index = bisect_right(starts, tick) - 1
+            by_bar.setdefault(index, {})[tick - starts[index]] = name
+    for index, points in by_bar.items():
+        measures[index].set_section_points(points.items())
     changes = {0: data.key[:2]}
-    for (bar, offset), key in key_changes.items():
-        if bar < count:
-            changes[starts[bar] + round(offset*_WHOLE)] = key
+    # An explicit body K: at the same position takes precedence. Tonal
+    # annotations in an unmapped voice still describe the entire tune.
+    for events in (data.annotated_keys, shared_keys, key_changes):
+        for (bar, offset), key in events.items():
+            if bar < count and round(offset*_WHOLE) <= measures[bar].ticks:
+                # The conventional printed signature of harmonic minor or
+                # Phrygian dominant agrees with the named base mode.
+                analysis = data.annotated_keys.get((bar, offset))
+                if analysis and (analysis[0], VARIANT_BASE_MODES.get(analysis[1])) == key:
+                    key = analysis
+                changes[starts[bar] + round(offset*_WHOLE)] = key
     cuts = sorted(tick for tick in changes if tick < starts[-1])
     contexts = [Context(a, b, *changes[a]) for a, b in zip(cuts, cuts[1:] + [starts[-1]])]
     return measures, starts, contexts
@@ -540,21 +675,12 @@ def _notes(voice, starts, lyric_events=None):
 
 
 def _chord(label, start, end, pattern):
-    if label.upper() in _NO_CHORD:
+    if label.upper() in NO_CHORD:
         return Chord(start, end-start, notes=[], recognized=False)
-    match = _CHORD.fullmatch(label)
-    if match:
-        root, accidental, quality, bass, bass_accidental = match.groups()
-        quality = {'maj': '', 'M': '', 'min': 'm', '°': 'dim', '°7': 'dim7',
-                   'ø': 'm7b5', 'ø7': 'm7b5', '+': 'aug', 'm(maj7)': 'mM7'}.get(quality, quality)
-        if quality in QUALITIES:
-            def pitch(letter, acc):
-                acc = acc or ''
-                return (_PITCHES[letter.upper()] + acc.count('#') - acc.count('b')) % 12
-
-            return Chord(start, end-start, 48+pitch(root, accidental), quality,
-                         pitch(bass, bass_accidental) if bass else None,
-                         flat=accidental == 'b', pattern=pattern)
+    symbol = parse_symbol(label)
+    if symbol is not None:
+        root, quality, bass, flat = symbol
+        return Chord(start, end-start, 48+root, quality, bass, flat=flat, pattern=pattern)
     raise ValueError(tr('ABC 和弦符号不受支持：{0}', label))
 
 
@@ -599,11 +725,12 @@ def project_from_abc(data, *, vocal, instrument, harmony, symbols, sections=True
     markers = {}
     if sections:
         lookup = section_lookup(normalize_section_mappings({'import': section_mapping})['import'])
-        markers.update((bar, name) for bar, name in data.section_candidates.items() if section_key(name) in lookup)
+        markers.update(((bar, 0), name) for bar, name in data.section_candidates.items() if section_key(name) in lookup)
         markers.update(data.sections)
-        for voice in reversed(selected):
-            markers.update(voice.sections)
-        markers = {bar: imported_section(name, lookup) for bar, name in markers.items()}
+        # Parts describe the tune even when they appear only on an unmapped voice.
+        for ident in reversed(dict.fromkeys([v.id for v in selected] + list(data.voices))):
+            markers.update(data.voices[ident].sections)
+        markers = {position: imported_section(name, lookup) for position, name in markers.items()}
     measures, starts, contexts = _timing(data, selected, count, markers)
     vocal_voice, ins_voice = data.voices.get(vocal), data.voices.get(instrument)
     names = []

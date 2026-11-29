@@ -1,68 +1,35 @@
 # 伶风 Lingfeng
 
-**为流行音乐而生 · For Pop Music**
+伶风是一款 Windows 流行音乐创作与简谱排版工具。用人声、乐器、和弦和鼓组轨写歌，添加歌词并导出简谱，或将分轨送到 DAW 继续制作。
 
-面向 Windows 的轻量流行音乐创作与制谱软件。分别编写人声旋律、乐器旋律和和弦，加入歌词并排成简谱。
+Lingfeng is a Windows app for pop songwriting and numbered notation (jianpu). Write vocal and instrumental melodies, arrange chords and drums, add lyrics, and export a score or tracks for further production in a DAW.
 
-A lightweight Windows app for pop songwriting and jianpu engraving. Write separate vocal and instrumental melodies, add chords and lyrics, and prepare a score.
+**当前源码 / Current source `0.67.0`** · **GitHub 便携版 / Published portable build `0.60.10`**
 
-**当前源码 0.60.10 · Windows x64 / Current source 0.60.10**
+[下载便携版 / Download portable build](https://github.com/li-Ko-Ko/Lingfeng/releases/tag/v0.60.10) · [操作帮助 / User guide](docs/HELP.md) · [问题反馈 / Issues](https://github.com/li-Ko-Ko/Lingfeng/issues)
 
-[已发布的便携版 / Published portable builds](https://github.com/li-Ko-Ko/Lingfeng/releases) · [操作帮助 / User guide](docs/HELP.md) · [问题反馈 / Issues](https://github.com/li-Ko-Ko/Lingfeng/issues)
+便携版完整解压后运行 `Lingfeng.exe`。同级的 `_internal/` 和 `synths/` 是程序运行资源。使用下方源码构建步骤可体验 0.67.0。
 
-下载后完整解压，运行 `Lingfeng.exe`，保留同级的 `_internal/` 和 `synths/` 文件夹。
+Extract the portable build and run `Lingfeng.exe` with `_internal/` and `synths/` beside it. Follow the source build steps below to use 0.67.0.
 
-Extract the download completely, then run `Lingfeng.exe`. Keep the `_internal/` and `synths/` folders beside it.
+## 0.67.0 功能亮点 / 0.67.0 highlights
 
-独立程序无需安装 Python。便携版随附 Greg Sullivan 电钢琴、三组 STK 音源、GeneralUser GS 主包和 PFSynth 物理建模钢琴。GeneralUser GS 在伶风中提供 128 个基础 GM 音色，初次使用时默认选用原声大钢琴。Salamander 音乐会钢琴和 FluidR3 GM 可按需下载。可以一键提高三轨中较轻的合成音源增益，再逐轨微调和试听。
+- **和弦识别 / Chord recognition** — 支持 Tsumugi-Chords 的 62 种和弦性质和 Harte 写法，保留扩展音、省略音和指定低音。在「工具 → 管理和弦」可查看内置别名并添加自定义别名。 / Recognizes 62 Tsumugi-Chords qualities and Harte notation, including extensions, omissions and specified bass notes. View built-in aliases and add your own under Tools → Manage chords.
+- **调式与音级显示 / Modes and scale degrees** — 支持 SheetSage2-Refined 的九种调式，包括洛克里亚、和声小调及弗里吉亚属调式。卷帘默认以关系大调显示音级和罗马数字，小节栏和调内音颜色仍反映实际调式。 / Supports the nine SheetSage2-Refined modes, including Locrian, harmonic minor and Phrygian dominant. The rolls use the relative major for scale degrees and Roman numerals by default. The bar ruler and in-key colors follow the actual mode.
+- **ABC 导入 / ABC import** — 导入 SheetSage 谱中的调性、转调、小节内的段落起点和带扩展音的和弦。 / Import SheetSage key changes, section markers within bars, and chord symbols with extensions.
 
-The standalone application needs no Python installation. Portable builds include Greg Sullivan electric pianos, three STK packs, the main GeneralUser GS pack and the PFSynth physically modeled piano. GeneralUser GS provides 128 standard GM sounds in Lingfeng, with Grand Piano selected in fresh settings. Salamander Concert Grand and FluidR3 GM are optional downloads. Auto-calibration boosts quieter synth tracks, and each track's gain can be edited and previewed.
+## 创作与制谱 / Songwriting and engraving
 
-## 主要功能 / Features
+- **旋律、和弦和鼓组 / Melodies, chords and drums** — 用停靠或悬浮卷帘编辑音符，从和弦、和弦进行与鼓型库编排伴奏，调整鼓型循环和块尾加花。混音器支持分轨音量、独奏与静音。 / Edit notes in docked or floating rolls, arrange with chord, progression and drum libraries, and edit drum loops and fills. The mixer provides per-track volume, solo and mute.
+- **简谱与歌词 / Jianpu and lyrics** — 提供立体、紧凑与传统简谱，支持双轨歌词、说唱、连音弧及 PDF 导出。立体与紧凑谱式可排多声部旋律。 / Engrave spatial, compact or traditional jianpu with lyrics on both melody tracks, rap, slurs and PDF export. Spatial and compact styles support polyphonic melodies.
+- **导入与导出 / Import and export** — 导入 MIDI、ABC 和 MusicXML，MIDI 可保留原始时间或量化至普通及三连音格点。导出 MIDI、MusicXML/MXL、完整 ABC、YuE2 兼容 ABC、MP3 或 DAW 分轨迁移包。 / Import MIDI, ABC and MusicXML. Preserve original MIDI timing or quantize to straight and triplet grids. Export MIDI, MusicXML/MXL, full ABC, YuE2-compatible ABC, MP3 or a track bundle for your DAW.
+- **本地工程 / Local projects** — 用 `.lfs` 保存创作、编排和排版，界面可切换中英文与浅深主题。 / Save songwriting, arrangement and layout in `.lfs` projects, with a Chinese or English interface and light or dark themes.
 
-- **创作 / Compose.** 人声、乐器和和弦分轨编辑，支持独立悬浮卷帘。选中一个或多个和弦，按 `1`–`7` 即可按各块起点的调性写入调内和弦。每个数字键可设为三和弦或七和弦。 / Edit separate vocal, instrumental and chord tracks in docked or floating piano rolls. Select one or more chord regions and press `1`–`7` to enter a diatonic chord in the key at each region’s start. Assign a triad or seventh chord to each digit.
-- **导航 / Navigate.** 按段落跳转或选中整段小节，再从所选小节批量选取卷帘音符或和弦块。导航器可按轨显示，卷帘的纵向滚轮速度可调。 / Jump to a section or select all its bars, then select piano-roll notes or chord regions across those bars. Choose the tracks shown in the navigator and adjust the piano rolls’ vertical wheel speed.
-- **制谱 / Engrave.** 立体与紧凑简谱支持多声部。传统简谱只检查已勾选的旋律是否为单声部。支持两轨歌词、说唱、连音弧与 PDF 导出。 / Spatial and compact jianpu support polyphony. Traditional jianpu checks only the selected melody tracks for monophony. Engrave lyrics on both tracks, rap and slurs, and export to PDF.
-- **乐谱交换 / Exchange scores.** 按小节导入 MIDI、ABC 和 MusicXML，选择轨道导出 ABC、MusicXML/MXL、MIDI 或 DAW 迁移包。 / Import MIDI, ABC and MusicXML at a selected bar. Choose tracks to export as ABC, MusicXML/MXL, MIDI or a DAW transfer bundle.
-- **伴奏与音频 / Accompaniment and audio.** 使用和弦进行库和伴奏节奏型，单独调整三轨的音色、音量与合成增益，并离线渲染 MP3。 / Use the chord progression library and accompaniment patterns, control each track’s sound, volume and synth gain, and render MP3 offline.
-- **本地工程 / Local projects.** 用 `.lfs` 保存创作和制谱内容，可切换中英文与浅深主题。 / Save composition and engraving in `.lfs` projects, with a Chinese or English interface and light or dark themes.
-
-[示例工程 / Example projects](examples) 可直接在 0.60.10 中打开，查看段落、和弦编辑、歌词和谱面排版。 / Open the example projects in 0.60.10 to explore sections, chord editing, lyrics and score layout.
-
-## ABC 与 YuE2 / ABC and YuE2
-
-在「文件 → 导出 → ABC」可选择完整 ABC 或 YuE2 兼容版。完整版可保留实际和弦音符与首段唱词。兼容版写入同步的 `Vocal`、`Ins` 声部、段落和和弦符号。导出前可以检查调式、复音与节奏格点，并预览和弦替换。
-
-Choose Full ABC or YuE2-compatible ABC under File → Export → ABC. Full ABC can include performed chord notes and the first sung verse. The compatible format writes synchronized `Vocal` and `Ins` parts with section markers and chord symbols. Check key modes, polyphony and timing, and review chord substitutions before exporting.
-
-在单独配置的 ComfyUI 中，把导出的 ABC 接到 **YuE2 Generate Song** 的 `score_abc` 输入，填写歌词和风格，并在 **YuE2 Options** 中将 `cot` 设为 `full`。已用原创片段验证从伶风导出、YuE2 解析到音频生成的交接。[ABC 与 YuE2 操作帮助](docs/HELP.md#topic-8-2)
-
-In a separately configured ComfyUI setup, connect the exported ABC to `score_abc` on **YuE2 Generate Song**, supply the lyrics and style, and set `cot` to `full` in **YuE2 Options**. An original draft was used to verify the handoff from Lingfeng export through YuE2 parsing and audio generation. [ABC and YuE2 user guide](docs/HELP.md#topic-8-2)
-
-## 精选截图 / Featured
-
-以下均为 0.60.10 的实际界面。 / All screenshots show the 0.60.10 interface.
-
-<table>
-  <tr>
-    <td width="50%"><strong>旋律与和弦编辑 / Piano rolls</strong><br><a href="docs/screenshots/compose.png"><img src="docs/screenshots/compose.png" alt="0.60.10 旋律与和弦双卷帘 / Melody and chord piano rolls in 0.60.10" width="640"></a></td>
-    <td width="50%"><strong>立体简谱 / Spatial jianpu</strong><br><a href="docs/screenshots/spatial-score.png"><img src="docs/screenshots/spatial-score.png" alt="原创示例的立体简谱、和弦标记与歌词" width="640"></a></td>
-  </tr>
-  <tr>
-    <td width="50%"><strong>歌词与 Rap / Lyrics and rap</strong><br><a href="docs/screenshots/lyrics-rap.png"><img src="docs/screenshots/lyrics-rap.png" alt="传统简谱中的歌词与Rap排版及编辑面板" width="640"></a></td>
-    <td width="50%"><strong>小节批量选择 / Measure selection</strong><br><a href="docs/screenshots/measure-selection.png"><img src="docs/screenshots/measure-selection.png" alt="选中段落中的小节，再批量选取卷帘音符或和弦块 / Select piano-roll notes or chord regions across a section’s measures" width="640"></a></td>
-  </tr>
-</table>
-
-**和弦音级快捷键 / Chord degree shortcuts**
-
-<a href="docs/screenshots/chord-degree-shortcuts.png"><img src="docs/screenshots/chord-degree-shortcuts.png" alt="数字键 1 至 7 可分别设为三和弦或七和弦 / Triad and seventh chord assignments for digits 1 through 7" width="640"></a>
+[示例工程 / Example projects](examples) · [ABC 与 YuE2 / ABC and YuE2](docs/HELP.md#topic-8-2) · [工程格式 / Project format](docs/FORMAT.md)
 
 ## 从源码运行 / Run from source
 
-需要 Windows x64 和 Python 3.13。在仓库根目录使用 PowerShell 执行：
-
-Requires Windows x64 and Python 3.13. Run these PowerShell commands from the repository root:
+在 Windows x64 上安装 Python 3.13，在仓库根目录打开 PowerShell。 / Install Python 3.13 on Windows x64 and open PowerShell at the repository root.
 
 ```powershell
 py -3.13 -m venv .venv
@@ -70,12 +37,13 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-构建、测试及音源重建见 [CONTRIBUTING / Build, test and sound rebuild instructions](CONTRIBUTING.md)。
+若要重建带音源的独立版，先下载并准备 Greg Sullivan 电钢琴，再执行构建。程序位于 `dist/0.67.0/Lingfeng/`。 / To rebuild the standalone app with its bundled sounds, prepare the Greg Sullivan electric pianos first, then run the build. The output is `dist/0.67.0/Lingfeng/`.
 
-## 文档 / Documentation
+```powershell
+.\.venv\Scripts\python.exe scripts/build_piano_packs.py --pack electric --download
+.\build.ps1 -Python '.\.venv\Scripts\python.exe'
+```
 
-[源码运行与构建 / Build from source](CONTRIBUTING.md) · [工程格式 / Project format](docs/FORMAT.md) · [音源 / Soundbanks](docs/SOUNDBANKS.md) · [发行日志 / Release history](CHANGELOG.md)
+[构建与验证 / Build and validation](CONTRIBUTING.md) · [音源 / Soundbanks](docs/SOUNDBANKS.md) · [发行日志 / Release history](CHANGELOG.md)
 
-个人维护的开源项目，使用 Python 3.13 与 PySide6。原创代码采用 [MIT](LICENSE)；依赖与音源保留[各自许可](docs/THIRD_PARTY.md)。
-
-A personally maintained open-source project built with Python 3.13 and PySide6. Original code is [MIT](LICENSE); dependencies and synth packs retain [their own licenses](docs/THIRD_PARTY.md).
+原创代码采用 MIT，依赖与音源保留各自许可。 / Original code is MIT-licensed. Dependencies and sound packs retain their own licenses. [MIT](LICENSE) · [第三方许可 / Third-party licenses](docs/THIRD_PARTY.md)

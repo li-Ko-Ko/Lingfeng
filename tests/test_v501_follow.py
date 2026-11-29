@@ -53,13 +53,96 @@ class FollowingTests(unittest.TestCase):
         self.score(key);self.w.toggle_score_panel_floating(key);self.settle()
         return self.w.roll if key=='melody' else self.w.harmony_window.roll
 
-    def test_compose_docked_follow_options_always_share_main_state(self):
+    def test_compose_chord_window_follow_links_on_request(self):
         w=self.w;w.open_harmony();self.settle()
         self.assertFalse(w.melody_sync.isChecked());self.assertFalse(w.harmony_window.sync.isChecked())
         w.follow_playhead.setChecked(False)
+        self.assertTrue(w.harmony_window.transport_controls.follow.isChecked())
+        w.harmony_window.sync.setChecked(True)
         self.assertFalse(w.melody_transport.follow.isChecked());self.assertFalse(w.harmony_window.transport_controls.follow.isChecked())
         w.harmony_window.transport_controls.follow.setChecked(True)
         self.assertTrue(w.follow_playhead.isChecked());self.assertTrue(w.melody_transport.follow.isChecked())
+
+    def click_follow(self,control):
+        self.assertTrue(control.isVisible())
+        QTest.mouseClick(control,Qt.MouseButton.LeftButton,pos=QPoint(7,control.height()//2))
+        self.settle()
+
+    def test_stopped_follow_click_reveals_only_the_selected_camera_group(self):
+        w=self.w;w.open_harmony();self.settle()
+        pane=w.harmony_window;h=pane.roll;hbar=h.horizontalScrollBar()
+        tick=25*3840;self.cursor(tick)
+        w.follow_playhead.setChecked(False);pane.transport_controls.follow.setChecked(False)
+        w.shared_scroll.setValue(0);hbar.setValue(0)
+        self.assertFalse(pane.sync.isChecked());self.assertFalse(w.roll.tick_visible(tick));self.assertFalse(h.tick_visible(tick))
+        before=(w.playhead,w.play_anchor,w.transport.playing,h.zoom,w.roll.zoom)
+        self.click_follow(pane.transport_controls.follow)
+        self.assertTrue(h.tick_visible(tick));self.assertEqual(w.shared_scroll.value(),0)
+        here=hbar.value()
+        self.click_follow(pane.transport_controls.follow)
+        self.assertEqual(hbar.value(),here);hbar.setValue(0)
+        # Even an independent camera already set to follow waits for playback.
+        pane.transport_controls.follow.setChecked(True)
+        self.click_follow(w.follow_playhead)
+        self.assertTrue(w.roll.tick_visible(tick));self.assertEqual(hbar.value(),0)
+        self.assertFalse(pane.sync.isChecked())
+        self.assertEqual((w.playhead,w.play_anchor,w.transport.playing,h.zoom,w.roll.zoom),before)
+        pane.sync.setChecked(True);pane.transport_controls.follow.setChecked(False);w.shared_scroll.setValue(0)
+        self.click_follow(pane.transport_controls.follow)
+        self.assertTrue(w.follow_playhead.isChecked());self.assertTrue(w.roll.tick_visible(tick));self.assertTrue(h.tick_visible(tick))
+
+    def test_stopped_follow_click_locates_score_and_rhythm_roll(self):
+        w=self.w;self.score('lyrics');tick=34*3840+PPQ;self.cursor(tick)
+        w.follow_playhead.setChecked(False);w.score_view.verticalScrollBar().setValue(0);self.settle()
+        self.assertFalse(w.score_view.tick_visible(tick))
+        scale=w.score_view.canvas.scale;head,anchor=w.playhead,w.play_anchor
+        self.click_follow(w.follow_playhead)
+        self.assertTrue(w.score_view.tick_visible(tick));self.assertEqual(w.score_view.canvas.scale,scale)
+        w.switch_workspace('compose');w.open_current_drum_roll();self.settle()
+        roll=w.drum_window;grid=roll.grid
+        roll.transport_controls.follow.setChecked(False);w.shared_scroll.setValue(0);grid.scroll_project(0)
+        self.assertGreater(grid.project_x(tick),grid.viewport().width())
+        zoom=w.main_roll.zoom
+        self.click_follow(roll.transport_controls.follow)
+        self.assertGreaterEqual(grid.project_x(tick),grid.gutter_width)
+        self.assertLess(grid.project_x(tick),grid.viewport().width())
+        self.assertTrue(w.follow_playhead.isChecked());self.assertTrue(w.roll.tick_visible(tick))
+        self.assertEqual((w.playhead,w.play_anchor,w.transport.playing,w.main_roll.zoom),(head,anchor,False,zoom))
+
+    def test_narrow_rhythm_window_manual_navigation_cancels_then_click_locates(self):
+        w=self.w;w.open_current_drum_roll();pane=w.drum_window
+        pane.resize(610,570);self.settle()
+        grid=pane.grid;bar=grid.horizontalScrollBar();follow=pane.transport_controls.follow
+        width=grid.viewport().width()-grid.gutter_width
+        tick=round((width+60)*PPQ/grid.camera.zoom)
+        self.cursor(tick)
+        before=(w.playhead,w.play_anchor,w.transport.playing,w.main_roll.zoom)
+        for name,surface in [('grid',grid.viewport()),('ruler',pane.arrangement.ruler),('lane',pane.arrangement.lane)]:
+            for gesture in (('wheel','pan','scrollbar') if name=='grid' else ('wheel','pan')):
+                with self.subTest(surface=name,gesture=gesture):
+                    bar.setValue(160);follow.setChecked(True)
+                    self.assertTrue(grid.tick_visible(tick))
+                    point=QPoint(120,surface.height()//2)
+                    if gesture=='pan':
+                        QTest.mousePress(surface,Qt.MouseButton.MiddleButton,pos=point)
+                        QTest.mouseMove(surface,point+QPoint(8,0))
+                        self.assertTrue(follow.isChecked())
+                        end=point+QPoint(165,0)
+                        QTest.mouseMove(surface,end)
+                        QTest.mouseRelease(surface,Qt.MouseButton.MiddleButton,pos=end)
+                    elif gesture=='wheel':
+                        event=QWheelEvent(QPointF(point),QPointF(surface.mapToGlobal(point)),QPoint(),QPoint(240,0),
+                                          Qt.MouseButton.NoButton,Qt.KeyboardModifier.NoModifier,Qt.ScrollPhase.NoScrollPhase,False)
+                        APP.sendEvent(surface,event)
+                    else:
+                        QTest.keyClick(bar,Qt.Key.Key_PageUp)
+                    self.settle()
+                    self.assertFalse(grid.tick_visible(tick));self.assertTrue(w.roll.tick_visible(tick))
+                    self.assertFalse(follow.isChecked());self.assertFalse(w.follow_playhead.isChecked())
+                    self.click_follow(follow)
+                    self.assertTrue(grid.tick_visible(tick));self.assertTrue(w.roll.tick_visible(tick))
+                    self.assertTrue(follow.isChecked());self.assertTrue(w.follow_playhead.isChecked())
+                    self.assertEqual((w.playhead,w.play_anchor,w.transport.playing,w.main_roll.zoom),before)
 
     def test_score_docked_follow_options_share_main_without_optional_sync(self):
         self.score('harmony');w=self.w

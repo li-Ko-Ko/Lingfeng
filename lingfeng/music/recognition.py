@@ -97,7 +97,7 @@ def candidate_label(project, chord, candidate):
 
     preview = replace(chord, root=48+candidate.root, quality=candidate.quality, bass=candidate.bass,
                       recognized=True, marked=True)
-    return roman_label(project, preview, preview.flat) + ' · ' + contextual_chord_name(project, preview)
+    return roman_label(project, preview, preview.flat, roll=True) + ' · ' + contextual_chord_name(project, preview)
 
 
 def choose_chord_candidate(project, chord, candidate):

@@ -20,16 +20,35 @@ MODES = {
     'Lydian': (0, 2, 4, 6, 7, 9, 11),
     'Mixolydian': (0, 2, 4, 5, 7, 9, 10),
     'Aeolian': (0, 2, 3, 5, 7, 8, 10),
+    'Locrian': (0, 1, 3, 5, 6, 8, 10),
+    'Harmonic minor': (0, 2, 3, 5, 7, 8, 11),
+    'Phrygian dominant': (0, 1, 4, 5, 7, 8, 10),
 }
-from lingfeng.music.quality_catalog import QUALITIES, QUALITY_RELATIONS
+MODE_MAJOR_OFFSETS = {
+    'Ionian': 0, 'Dorian': 2, 'Phrygian': 4, 'Lydian': 5, 'Mixolydian': 7,
+    'Aeolian': 9, 'Locrian': 11, 'Harmonic minor': 9, 'Phrygian dominant': 4,
+}
+VARIANT_BASE_MODES = {'Harmonic minor': 'Aeolian', 'Phrygian dominant': 'Phrygian'}
+MODE_NAMES_ZH = {
+    'Ionian': '自然大调', 'Dorian': '多利亚调式', 'Phrygian': '弗里吉亚调式',
+    'Lydian': '利底亚调式', 'Mixolydian': '混合利底亚调式', 'Aeolian': '自然小调',
+    'Locrian': '洛克里亚调式', 'Harmonic minor': '和声小调', 'Phrygian dominant': '弗里吉亚属调式',
+}
+MODE_KEY_LABELS = {mode: {'Ionian': 'major', 'Aeolian': 'minor'}.get(mode, mode.lower().replace(' ', '_'))
+                   for mode in MODES}
+# Starting either harmonic variant on its relative major gives 1 2 3 4 #5 6 7.
+# This spelling reference belongs to the display, never to a saved key change.
+IONIAN_AUGMENTED = 'Ionian augmented'
+SPELLING_SCALES = {**MODES, IONIAN_AUGMENTED: (0, 2, 4, 5, 8, 9, 11)}
+from lingfeng.music.quality_catalog import QUALITIES, QUALITY_RELATIONS, written_quality
 from lingfeng.audio.events import DEFAULT_VOLUMES, TRACK_ROLES, complete_track_values, source_gain_db
-PATTERNS = {'block':'持续柱式', 'quarters':'四分柱式', 'eighths':'八分柱式',
-            'sustained_bass_beats':'持续低音 + 每拍和弦',
-            'up':'上行琶音', 'down':'下行琶音', 'alberti':'阿尔贝蒂低音',
-            'bass_chord':'低音 + 和弦', 'offbeat':'反拍和弦',
-            'alternating_quarters':'底五交替 · 四分柱式',
-            'alternating_eighths':'底五交替 · 八分柱式',
-            'alternating_offbeat':'底五交替 · 反拍柱式'}
+PATTERNS = {'block':'Sustained block', 'quarters':'Quarter-note block', 'eighths':'Eighth-note block',
+            'sustained_bass_beats':'Sustained bass + beat chords',
+            'up':'Ascending arpeggio', 'down':'Descending arpeggio', 'alberti':'Alberti bass',
+            'bass_chord':'Bass + chord', 'offbeat':'Offbeat chords',
+            'alternating_quarters':'Alternating bass · Quarter blocks',
+            'alternating_eighths':'Alternating bass · Eighth blocks',
+            'alternating_offbeat':'Alternating bass · Offbeat blocks'}
 SHARP = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
 FLAT = ('C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B')
 SECTIONS = ('intro','verse','pre-chorus','chorus','interlude','bridge','solo','refrain','tag','post-chorus','super-chorus','coda','outro')
@@ -65,8 +84,8 @@ def spelling(pitch, tonic, flat=False, mode=None):
     """Major-reference numbers; a mode's seven degrees keep their own identity."""
     delta = pitch - tonic
     octave, pc = divmod(delta, 12)
-    if mode in MODES and pc in MODES[mode]:
-        index=MODES[mode].index(pc)
+    if mode in SPELLING_SCALES and pc in SPELLING_SCALES[mode]:
+        index=SPELLING_SCALES[mode].index(pc)
         return index+1,pc-MAJOR[index],octave
     if pc in MAJOR:
         return MAJOR.index(pc) + 1, 0, octave
@@ -96,6 +115,53 @@ class Note:
     @property
     def end(self):
         return self.start + self.duration
+
+
+@dataclass
+class DrumHit:
+    """One percussion onset, measured from the beginning of its pattern cycle."""
+    start: int
+    pitch: int
+    velocity: int = 90
+    duration: int = 120
+    # Preserve captured gates that cross an interior barline of a reusable cycle.
+    across_bar: bool = field(default=False,kw_only=True)
+    fill_override: str | None = field(default=None,kw_only=True)  # A one-time edit made inside this particular fill.
+
+
+@dataclass
+class DrumPattern:
+    name: str
+    numerator: int
+    denominator: int
+    hits: list[DrumHit]
+    id: str = field(default_factory=uid)
+    bars: int = 1
+    category: str = ''
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class DrumBlock:
+    start: int
+    duration: int
+    pattern: str = 'rock'
+    id: str = field(default_factory=uid)
+    hits: list[DrumHit] | None = None
+    bars: int = 1  # Cycle length of a local hits override.
+    speed: float = 1
+    phase_offset: int = 0  # Source ticks retained at the barline when slicing an existing performance.
+    local_hits: list[DrumHit] = field(default_factory=list, kw_only=True)  # Block-relative performance edits. Zero velocity silences an onset.
+    fill: str | None = None  # Optional ending played only in the block's last project measure.
+    source_head: int = field(default=0,kw_only=True)  # Silent time before/after the source pattern.
+    source_tail: int = field(default=0,kw_only=True)
+    phase_shift: int = field(default=0,kw_only=True)  # Project ticks from the barline to the source origin.
+    fill_span: list[int] | None = field(default=None,kw_only=True)  # Relative barline, left and right after trimming.
+    last_pattern_edit: dict | None = field(default=None,kw_only=True)  # Quick-edit defaults, independent of performed hits.
+
+    @property
+    def end(self):
+        return self.start+self.duration
 
 
 @dataclass
@@ -172,7 +238,7 @@ class Chord:
         if self.empty:return 'N.C.'
         symbol=self.display_symbol
         if symbol is None:return '未识别'
-        return SHARP[symbol.root % 12] + symbol.quality + (f'/{SHARP[symbol.bass % 12]}' if symbol.bass is not None else '')
+        return SHARP[symbol.root % 12] + written_quality(symbol.quality) + (f'/{SHARP[symbol.bass % 12]}' if symbol.bass is not None else '')
 
     def roman(self, tonic, flat=False, mode=None):
         if self.empty:return 'N.C.'
@@ -186,7 +252,7 @@ class Chord:
             r = r.lower()
         suffix = {'m': '', 'min':'', '-':'', 'dim': '°', 'dim7':'°7', 'm7b5': 'ø7', 'aug': '+'}.get(suffix,
                  suffix[1:] if minor and suffix.startswith('m') else suffix)
-        label = ('♯' if a > 0 else '♭' if a < 0 else '') + r + suffix
+        label = ('♯' if a > 0 else '♭' if a < 0 else '') + r + written_quality(suffix)
         if symbol.bass is not None:
             label += '/' + degree_text(symbol.bass, tonic, flat, mode=mode)
         return label
@@ -251,13 +317,30 @@ class Measure:
     denominator: int = 4
     section: str = ''
     break_after: bool = False
+    section_offset: int = 0
+    section_changes: tuple = ()
+    actual_ticks: int | None = None
 
     def __post_init__(self):
         self.section=section_name(self.section)
+        self.section_changes=tuple((offset,section_name(name)) for offset,name in self.section_changes)
+
+    def section_points(self):
+        first=((self.section_offset,section_name(self.section)),) if self.section else ()
+        return first+self.section_changes
+
+    def set_section_points(self, points):
+        ordered=sorted((offset,section_name(name)) for offset,name in dict(points).items())
+        self.section_offset,self.section=ordered[0] if ordered else (0,'')
+        self.section_changes=tuple(ordered[1:])
+
+    @property
+    def nominal_ticks(self):
+        return PPQ * 4 * self.numerator // self.denominator
 
     @property
     def ticks(self):
-        return PPQ * 4 * self.numerator // self.denominator
+        return self.nominal_ticks if self.actual_ticks is None else self.actual_ticks
 
 
 def _default_audio():
@@ -282,15 +365,25 @@ class Project:
     schema_version: int = 6
     instrument_notes: list[Note] = field(default_factory=list)
     melody_names: list[str] = field(default_factory=lambda: list(MELODY_NAMES))
+    drum_blocks: list[DrumBlock] = field(default_factory=list)
+    drum_patterns: list[DrumPattern] = field(default_factory=list)
+    drum_volume: int = 100
+    chord_presets: list = field(default_factory=list)
+    chord_rhythm_presets: list = field(default_factory=list)
+    catalog_tags: dict = field(default_factory=dict)
 
     def __post_init__(self):
         self.audio = complete_track_values(self.audio)
         self.volumes = complete_track_values(self.volumes)
 
     def audio_for(self, role):
+        if role=='drums':
+            from lingfeng.audio.events import DRUM_DEVICE
+            return self.audio.get('drums',dict(device=DRUM_DEVICE,program=0))
         return self.audio['melody' if role == 'instrument' and role not in self.audio else role]
 
     def volume_for(self, role):
+        if role=='drums':return self.drum_volume
         return self.volumes['melody' if role == 'instrument' and role not in self.volumes else role]
 
     def melody_notes(self, track=0):
@@ -326,6 +419,14 @@ class Project:
 
     def chord_at(self, tick):
         return next((c for c in self.chords if c.start <= tick < c.end), None)
+
+    def drum_hits(self):
+        from lingfeng.music.drums import render_hits
+        return render_hits(self)
+
+    def put_drum_block(self, block):
+        from lingfeng.music.drums import put_block
+        return put_block(self, block)
 
     def harmony_notes(self):
         # Region fragments with a shared identity remain ONE MIDI onset. Adjacent
@@ -400,9 +501,17 @@ class Project:
         elif changed:
             self.rescan_instrument_recognition(changed)
 
+    def section_tick_ranges(self):
+        starts=self.starts
+        markers=[(start+offset,name) for start,measure in zip(starts,self.measures)
+                 for offset,name in measure.section_points()]
+        ends=[tick for tick,_ in markers[1:]]+[starts[-1]]
+        return [(name,tick,end) for (tick,name),end in zip(markers,ends)]
+
     def sections(self):
-        markers=[(i,section_name(m.section)) for i,m in enumerate(self.measures) if m.section]
-        return [(name,i,markers[k+1][0] if k+1<len(markers) else len(self.measures)) for k,(i,name) in enumerate(markers)]
+        starts=self.starts
+        return [(name,bisect.bisect_right(starts,start)-1,bisect.bisect_left(starts,end))
+                for name,start,end in self.section_tick_ranges()]
 
     def edit_harmony(self, note=None, delete_id=None, merge=False, overwrite=False):
         notes=self.harmony_notes();nid=delete_id or note.id
@@ -490,17 +599,22 @@ class Project:
     def marker_visible(self,index):
         return index==0 or self.marker_value(index)!=self.marker_value(index-1)
 
-    def set_markers(self,indices,tonic,mode,numerator,denominator,allow_trim=False):
+    def set_markers(self,indices,tonic=None,mode=None,numerator=None,denominator=None,allow_trim=False):
         """Apply only to the explicitly selected bars, retaining other bars."""
         indices=sorted(set(indices))
         if not indices or any(i<0 or i>=len(self.measures) for i in indices):raise ValueError('请选择有效的小节。')
         from lingfeng.music.meter import losses, splice_chords
-        if not allow_trim and any(losses(self,indices,numerator,denominator)):raise ValueError('缩短小节会裁掉音符，请先移走本小节末尾或跨界的音符。')
-        changed=False
-        for i in reversed(indices):
-            if (self.measures[i].numerator,self.measures[i].denominator)!=(numerator,denominator):self.change_meter(i,numerator,denominator,allow_trim,_split=False);changed=True
-        if changed:splice_chords(self,0,0)
-        self.set_context([self.starts[i:i+2] for i in indices],tonic=tonic,mode=mode)
+        if numerator is not None:
+            if not allow_trim and any(losses(self,indices,numerator,denominator,include_drums=True)):raise ValueError('缩短小节会裁掉音符，请先移走本小节末尾或跨界的音符。')
+            changed=False
+            for i in reversed(indices):
+                if (self.measures[i].numerator,self.measures[i].denominator)!=(numerator,denominator):self.change_meter(i,numerator,denominator,True,_split=False);changed=True
+            if changed:
+                from lingfeng.music.drums import conform_meter
+                self.drum_blocks=conform_meter(self,self.drum_blocks)
+                splice_chords(self,0,0)
+        if tonic is not None:
+            self.set_context([self.starts[i:i+2] for i in indices],tonic=tonic,mode=mode)
         contexts=[]
         for c in sorted(self.contexts,key=lambda c:c.start):
             if contexts and contexts[-1].end==c.start and (contexts[-1].tonic,contexts[-1].mode,contexts[-1].low,contexts[-1].high)==(c.tonic,c.mode,c.low,c.high):contexts[-1].end=c.end
@@ -526,11 +640,14 @@ class Project:
         else:
             meter=self.measures[index]
             from lingfeng.music.meter import losses, splice_chords
-            if not allow_trim and any(losses(self,range(index+1,len(self.measures)),meter.numerator,meter.denominator)):raise ValueError('缩短小节会裁掉音符，请先移走本小节末尾或跨界的音符。')
+            if not allow_trim and any(losses(self,range(index+1,len(self.measures)),meter.numerator,meter.denominator,include_drums=True)):raise ValueError('缩短小节会裁掉音符，请先移走本小节末尾或跨界的音符。')
             changed=False
             for bar in reversed(range(index+1,len(self.measures))):
-                if (self.measures[bar].numerator,self.measures[bar].denominator)!=(meter.numerator,meter.denominator):self.change_meter(bar,meter.numerator,meter.denominator,allow_trim,_split=False);changed=True
-            if changed:splice_chords(self,0,0)
+                if (self.measures[bar].numerator,self.measures[bar].denominator)!=(meter.numerator,meter.denominator):self.change_meter(bar,meter.numerator,meter.denominator,True,_split=False);changed=True
+            if changed:
+                from lingfeng.music.drums import conform_meter
+                self.drum_blocks=conform_meter(self,self.drum_blocks)
+                splice_chords(self,0,0)
         self.validate()
 
     def insert_measures(self,index,count=1,**settings):
@@ -574,6 +691,8 @@ class Project:
                 left=c.clip(c.start,t);right=c.clip(t,c.end);right.start+=d;chords.extend([left,right])
             else:chords.append(c)
         self.chords=sorted(chords,key=lambda c:c.start)
+        from lingfeng.music.drums import splice_blocks
+        self.drum_blocks=splice_blocks(self,self.drum_blocks,t,t+d)
         contexts=[]
         for c in self.contexts:
             if c.end<=t:contexts.append(c)
@@ -635,7 +754,7 @@ class Project:
         new_duration = PPQ * 4 * numerator // denominator
         new_end = start + new_duration
         delta = new_end - old_end
-        if not allow_trim and any(losses(self,[index],numerator,denominator)):
+        if not allow_trim and any(losses(self,[index],numerator,denominator,include_drums=True)):
             raise ValueError('缩短小节会裁掉音符，请先移走本小节末尾或跨界的音符。')
         def shift(t):
             return t + delta if t >= old_end else min(t, new_end) if t > start else t
@@ -662,12 +781,32 @@ class Project:
                 section['start']=min(self.end+delta-1,shift(section['start']))
                 if 'end' in section:section['end']=max(section['start']+1,shift(section['end']))
         self.notation['symbols']=[dict(item,start=shift(item['start']),end=shift(item['end'])) for item in self.notation.get('symbols',[]) if shift(item['end'])>shift(item['start'])]
+        from lingfeng.music.drums import splice_blocks, conform_meter
+        self.drum_blocks=splice_blocks(self,self.drum_blocks,old_end,new_end)
+        measure=self.measures[index]
+        measure.set_section_points((offset,name) for offset,name in measure.section_points() if offset<new_duration)
         self.measures[index].numerator = numerator
         self.measures[index].denominator = denominator
+        self.measures[index].actual_ticks = None
+        if _split or any(b.bars>1 and b.hits is not None for b in self.drum_blocks):
+            self.drum_blocks=conform_meter(self,self.drum_blocks,
+                    lambda i,t:old_end-start if i==index else self.measures[i].ticks)
         splice_chords(self,old_end,new_end,split_regions=_split)
-        self.validate()
+        if _split:self.validate()
 
     def validate(self):
+        for measure in self.measures:
+            if measure.numerator not in range(1, 17) or measure.denominator not in (2, 4, 8, 16):
+                raise ValueError('拍号无效。')
+            if measure.actual_ticks is not None and (
+                    type(measure.actual_ticks) is not int or not 0 < measure.actual_ticks <= measure.nominal_ticks):
+                raise ValueError('小节时长无效。')
+        from lingfeng.music.catalog_tags import validate_catalog_tags
+        validate_catalog_tags(self.catalog_tags)
+        from lingfeng.music.chord_library import validate_library
+        validate_library(self)
+        if type(self.drum_volume) is not int or not 0<=self.drum_volume<=127:
+            raise ValueError('鼓组音量无效。')
         if (not isinstance(self.melody_names,list) or len(self.melody_names)!=2
                 or any(not isinstance(name,str) or not name.strip() or len(name)>48 or name.splitlines()!=[name]
                        for name in self.melody_names)):
@@ -679,9 +818,14 @@ class Project:
         if not 20 <= self.bpm <= 300 or not 1 <= len(self.measures) <= 1000:
             raise ValueError('速度或小节数量无效。')
         for m in self.measures:
-            if m.numerator not in range(1, 17) or m.denominator not in (2, 4, 8, 16):
-                raise ValueError('拍号无效。')
+            previous_offset=-1
+            for offset,name in m.section_points():
+                if type(offset) is not int or not previous_offset<offset<m.ticks or not isinstance(name,str) or not name.strip():
+                    raise ValueError('小节段落位置无效。')
+                previous_offset=offset
         end = self.end
+        from lingfeng.music.drums import validate_drums
+        validate_drums(self)
         previous = 0
         for c in sorted(self.contexts, key=lambda c: c.start):
             if c.start != previous or c.end <= c.start or c.mode not in MODES or not 21 <= c.tonic <= 108:
@@ -704,7 +848,7 @@ class Project:
         if not self.marks or self.marks[0]!=0 or sorted(set(self.marks))!=self.marks or any(type(m) is not int or not 0<=m<len(self.measures) for m in self.marks):
             raise ValueError('小节标记无效。')
         audio=complete_track_values(self.audio)
-        if not isinstance(audio,dict) or audio.keys()!=set(TRACK_ROLES) or any(not isinstance(a,dict) or type(a.get('program')) is not int or not 0<=a['program']<=127 or not isinstance(a.get('device'),str) for a in audio.values()):
+        if not isinstance(audio,dict) or audio.keys() not in (set(TRACK_ROLES),{*TRACK_ROLES,'drums'}) or any(not isinstance(a,dict) or type(a.get('program')) is not int or not 0<=a['program']<=127 or not isinstance(a.get('device'),str) for a in audio.values()):
             raise ValueError('音源或音色设置无效。')
         for spec in audio.values():
             source_gain_db(spec)
@@ -747,10 +891,27 @@ class Project:
 
     def to_dict(self):
         data=asdict(self)
+        if not self.catalog_tags:data.pop('catalog_tags')
+        for block in data['drum_blocks']:
+            if block['fill'] is None:block.pop('fill')
+            if not block['local_hits']:block.pop('local_hits')
+            for key in ('source_head','source_tail','phase_shift','fill_span','last_pattern_edit'):
+                if not block[key]:block.pop(key)
+        for item in (*data['drum_patterns'],*data['drum_blocks']):
+            for field_name in ('hits','local_hits'):
+                for hit in item.get(field_name) or ():
+                    if not hit['across_bar']:hit.pop('across_bar')
+                    if hit['fill_override'] is None:hit.pop('fill_override')
+        data['drum_phase_version']=2
         for chord in data['chords']:
             if chord['instrument_symbol_preference'] is None:chord.pop('instrument_symbol_preference')
         for measure in data['measures']:
+            if measure['actual_ticks'] is None:measure.pop('actual_ticks')
             measure['section']=section_name(measure['section'])
+            if not measure['section_offset']:measure.pop('section_offset')
+            if measure['section_changes']:
+                measure['section_changes']=[list(point) for point in measure['section_changes']]
+            else:measure.pop('section_changes')
         data['audio']=complete_track_values(data['audio'])
         data['volumes']=complete_track_values(data['volumes'])
         return data
@@ -758,6 +919,9 @@ class Project:
     @classmethod
     def from_dict(cls, data):
         data = copy.deepcopy(data)
+        drum_phase_version=data.pop('drum_phase_version',1)
+        if type(drum_phase_version) is not int or drum_phase_version not in (1,2):
+            raise ValueError('鼓组循环相位无效。')
         audio=data.get('audio')
         if isinstance(audio,dict):
             for spec in audio.values():
@@ -790,9 +954,31 @@ class Project:
         for key, kind in [('measures', Measure), ('notes', Note), ('chords', Chord), ('contexts', Context)]:
             data[key] = [kind(**item) for item in data[key]]
         data['instrument_notes'] = [Note(**item) for item in data.get('instrument_notes', [])]
+        from lingfeng.music.chord_library import load_library
+        load_library(data)
+        from lingfeng.music.drums import decode_block_fills, materialize_saved_dictionary_blocks, migrate_measure_fills, migrate_style_ids
+        materialize_saved_dictionary_blocks(data)
+        migrate_style_ids(data)
+        data['drum_patterns'] = [DrumPattern(**dict(item, hits=[DrumHit(**h) for h in item['hits']]))
+                                 for item in data.get('drum_patterns', [])]
+        legacy_fills={}
+        for item in data.get('drum_blocks',[]):
+            if 'fills' in item:
+                if 'id' not in item:item['id']=uid()
+                legacy_fills[item['id']]=decode_block_fills(item.pop('fills'))
+        data['drum_blocks'] = [DrumBlock(**dict(item, local_hits=[DrumHit(**h) for h in item.get('local_hits',[])],
+                                                hits=None if item.get('hits') is None else
+                                                [DrumHit(**h) for h in item['hits']]))
+                               for item in data.get('drum_blocks', [])]
         if 'notation' in data:data['notation'].setdefault('system_gap',12)
         project = cls(**data)
         project.validate()
+        if drum_phase_version==1:
+            from lingfeng.music.drums import migrate_global_phase
+            migrate_global_phase(project)
+        if legacy_fills:
+            migrate_measure_fills(project,legacy_fills)
+            project.validate()
         project.rescan_instrument_recognition()
         return project
 

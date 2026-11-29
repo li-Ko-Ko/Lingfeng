@@ -58,9 +58,9 @@ class RollTests(unittest.TestCase):
         self.p.notes=notes;self.r.set_project(self.p);self.r.selected_ids={n.id for n in notes}
     def test_cross_key_label_uses_time_order_and_exact_end_boundary(self):
         self.p.contexts=[Context(0,3840,48),Context(3840,7680,56,'Aeolian'),Context(7680,self.p.end,58,'Dorian')]
-        self.assertEqual(self.r.note_degree_label(60,0,9600),'1 (3, 2)')
+        self.assertEqual(self.r.note_degree_label(60,0,9600),'1 (♯1, 3)')
         self.assertEqual(self.r.note_degree_label(60,0,3840),'1')
-        self.assertEqual(self.r.note_degree_label(60,3840,9600),'3 (2)')
+        self.assertEqual(self.r.note_degree_label(60,3840,9600),'♯1 (3)')
         self.p.contexts=[Context(0,3840),Context(3840,self.p.end)]
         self.assertEqual(self.r.note_degree_label(60,0,9600),'1')
 

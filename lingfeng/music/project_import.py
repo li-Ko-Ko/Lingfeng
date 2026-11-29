@@ -137,6 +137,32 @@ def insert_project(project, index, imported):
         notes = None if chord.notes is None else [copy_note(note) for note in chord.notes]
         chords.append(replace(chord, id=new_identity(chord.id), start=chord.start+tick, notes=notes))
     project.chords = sorted(chords, key=lambda chord: chord.start)
+    from lingfeng.music.catalog_tags import set_catalog_tags
+    for catalog, entries in imported.catalog_tags.items():
+        for key, tags in entries.items():
+            existing_tags = project.catalog_tags.get(catalog, {}).get(key, [])
+            set_catalog_tags(project, catalog, key, [*existing_tags, *tags])
+    for field in ('chord_presets','chord_rhythm_presets'):
+        destination=getattr(project,field)
+        known={preset.id:preset for preset in destination}
+        for preset in getattr(imported,field):
+            if known.get(preset.id)==preset:continue
+            destination.append(deepcopy(preset) if preset.id not in known else replace(deepcopy(preset),id=uid()))
+    from lingfeng.music.drums import splice_blocks
+    project.drum_blocks = splice_blocks(project,project.drum_blocks, tick, tick+duration)
+    pattern_ids = {}
+    existing = {p.id: p for p in project.drum_patterns}
+    for pattern in imported.drum_patterns:
+        if pattern.id not in existing:
+            project.drum_patterns.append(deepcopy(pattern))
+        elif pattern != existing[pattern.id]:
+            pattern_ids[pattern.id] = uid()
+            project.drum_patterns.append(replace(deepcopy(pattern), id=pattern_ids[pattern.id]))
+    for block in imported.drum_blocks:
+        key=pattern_ids.get(block.pattern,block.pattern)
+        project.drum_blocks.append(replace(deepcopy(block),start=tick+block.start,
+                                           id=new_identity(block.id),pattern=key))
+    project.drum_blocks.sort(key=lambda block: block.start)
     contexts = list(_move_contexts(project.contexts, tick, duration))
     contexts.extend(replace(c, start=c.start+tick, end=c.end+tick) for c in imported.contexts)
     project.contexts = sorted(contexts, key=lambda context: context.start)

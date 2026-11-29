@@ -45,7 +45,7 @@ class WindowDisplayTests(unittest.TestCase):
         w=self.w
         for pane in (w.melody_window,w.harmony_window):
             self.assertIsNone(pane.parentWidget());self.assertIs(pane.owner,w);self.assertEqual(pane.windowType(),Qt.WindowType.Window)
-            pane.setFloating(False);self.assertFalse(pane.isWindow());pane.setFloating(True);self.assertIsNone(pane.parentWidget())
+            pane.setFloating(False);self.assertEqual(pane.isWindow(),pane is w.harmony_window);pane.setFloating(True);self.assertIsNone(pane.parentWidget())
         w.switch_workspace('score');w.edit_toggle.setChecked(True);w.toggle_editor();w.score_tools.setFloating(True)
         self.assertIsNone(w.score_tools.parentWidget());self.assertIs(w.score_tools.owner,w)
         w.score_tools.setFloating(False);self.assertFalse(w.score_tools.isWindow())

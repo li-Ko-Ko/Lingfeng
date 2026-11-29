@@ -1,12 +1,36 @@
 """Format-specific export UI. PDF uses pages and other formats use musical ranges."""
 import copy
 import threading
+from bisect import bisect_right
+from fractions import Fraction
 from pathlib import Path
 from PySide6.QtCore import QThread,Signal
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QFormLayout, QComboBox, QSpinBox, QLabel, QDialogButtonBox, QFileDialog, QProgressBar
 from lingfeng.platform.i18n import tr
 from lingfeng.ui.track_picker import TrackPicker
 from lingfeng.audio.exporting import bounds, export_mp3
+from lingfeng.music.model import PPQ
+
+
+def _section_ranges(project):
+    starts=project.starts
+    bar_lines={tick:index for index,tick in enumerate(starts)}
+
+    def position(tick):
+        bar=bisect_right(starts,tick)-1
+        if tick in bar_lines:
+            return f'{bar+1}.1'
+        beat_ticks=4*PPQ//project.measures[bar].denominator
+        beat,remainder=divmod(tick-starts[bar],beat_ticks)
+        fraction=f'+{Fraction(remainder,beat_ticks)}' if remainder else ''
+        return f'{bar+1}.{beat+1}{fraction}'
+
+    for name,start,end in project.section_tick_ranges():
+        if start in bar_lines and end in bar_lines:
+            span=f'{bar_lines[start]+1}–{bar_lines[end]}'
+        else:
+            span=f'{position(start)}–{position(end)}'
+        yield f'{name} · {span}', (start,end)
 
 class AudioExportWorker(QThread):
     progress=Signal(int)
@@ -24,7 +48,7 @@ class ExportDialog(QDialog):
             self.project=copy.deepcopy(owner.score_view.canvas.project)
         self.setWindowTitle(tr('导出 {0}','MusicXML' if format=='musicxml' else format.upper()));self.setMinimumWidth(480)
         box=QVBoxLayout(self);self.form=QFormLayout();box.addLayout(self.form)
-        self.tracks=TrackPicker(self.project,which)
+        self.tracks=TrackPicker(self.project,which,drums=format in ('midi','mp3','pdf'))
         if format=='pdf' and which=='both':
             for role,check in self.tracks.checks.items():
                 check.setChecked(self.project.notation.get('show_'+role,True))
@@ -45,13 +69,14 @@ class ExportDialog(QDialog):
             self.range=QComboBox()
             for label,value in [('全部','all'),('按小节','bars'),('循环范围','loop')]:self.range.addItem(tr(label),value)
             self.range.model().item(2).setEnabled(owner.loop_range is not None)
-            if self.project.sections():self.range.addItem(tr('按段落'),'section')
+            sections=list(_section_ranges(self.project))
+            if sections:self.range.addItem(tr('按段落'),'section')
             self.form.addRow(tr('导出范围'),self.range)
             self.first=QSpinBox();self.first.setRange(1,len(self.project.measures))
             self.last=QSpinBox();self.last.setRange(1,len(self.project.measures));self.last.setValue(len(self.project.measures))
             self.form.addRow(tr('起始小节'),self.first);self.form.addRow(tr('结束小节'),self.last)
             self.section=QComboBox()
-            for name,a,b in self.project.sections():self.section.addItem(f'{name} · {a+1}–{b}',(a,b))
+            for label,ticks in sections:self.section.addItem(label,ticks)
             self.form.addRow(tr('段落'),self.section)
             self.info=QLabel()
             if format=='mp3':

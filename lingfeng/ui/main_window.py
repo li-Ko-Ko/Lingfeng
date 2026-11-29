@@ -3,13 +3,13 @@ import copy
 import sys
 
 from pathlib import Path
-from PySide6.QtCore import Qt,QTimer
+from PySide6.QtCore import Qt,QTimer,QSignalBlocker,Signal
 from PySide6.QtGui import QFont,QAction,QKeySequence,QShortcut,QIcon,QActionGroup
 from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel, QPushButton, QToolButton, QComboBox, QCheckBox, QStackedWidget, QSplitter, QFileDialog, QMessageBox, QInputDialog, QDialog, QDialogButtonBox, QMenu, QMenuBar, QSizePolicy, QSlider, QWidgetAction, QFormLayout, QAbstractSpinBox
 from lingfeng.music.model import Project, PPQ, FONT_SIZE_MAX, pitch_name, uid, demo_project
 from lingfeng.engraving.compatibility import melody_overlap, traditional_conflicts
 from lingfeng.ui.piano_roll import (
-    CHORD_LANE_DEFAULT_HEIGHT, CHORD_LANE_MAX_HEIGHT, PianoRoll, minimum_chord_lane_height,
+    CHORD_LANE_DEFAULT_HEIGHT, CHORD_LANE_MAX_HEIGHT, PianoRoll, minimum_chord_lane_height, navigator_colors,
     NAVIGATOR_MIN_HEIGHT, NAVIGATOR_MAX_HEIGHT, WHEEL_SCROLL_DEFAULT, WHEEL_SCROLL_MIN, WHEEL_SCROLL_MAX,
 )
 from lingfeng.ui.score_view import ScoreView
@@ -28,6 +28,7 @@ from lingfeng.ui.language_filter import DialogLanguageFilter
 from lingfeng.platform.help_content import BRAND
 from lingfeng.ui.help_dialog import HelpDialog, ColorSettingsDialog
 from lingfeng.ui.theme import set_roll_palettes, set_roll_coloring, set_note_degrees
+from lingfeng.ui.rhythm_guides import GUIDE_PIECES, guide_preferences
 from lingfeng.engraving.presentation import apply_forced_row, add_compression, add_annotation, forced_row_allowed
 
 from lingfeng.platform.paths import resource_root, user_data_dir, documents_dir, safe_name
@@ -46,10 +47,11 @@ def row(parent=None):
 
 
 from lingfeng.ui.workspace import WorkspaceMixin
-from lingfeng.ui.panes import TitleBar
+from lingfeng.ui.panes import MixerToggle, TitleBar
 from lingfeng.ui.history import HistoryMixin, HistoryState
 
 class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
+    thumbnailPiecesChanged=Signal()
     def __init__(self,project=None):
         from lingfeng.ui.windowing import set_app_identity
         set_app_identity()
@@ -57,7 +59,8 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if not self.project.chords:self.project.fill_chord_gaps()
         self.dirty=False;self.undo_history=[];self.redo_history=[];self.clipboard=None;self.note_clipboard=None;self.chord_clipboard=None;self.clipboard_kind=None
         self.playhead=0;self.play_anchor=0;self.transport_active=False;self.workspace='compose';self.loading=False;self.loop_range=None
-        self.harmony_window=None;self.syncing_views=False;self.volume_before=None
+        self.harmony_window=None;self.syncing_views=False;self.volume_before=None;self.dragging_volume=False
+        self.settings_dialog=None
         self.volume_timer=QTimer(self);self.volume_timer.setSingleShot(True);self.volume_timer.setInterval(350);self.volume_timer.timeout.connect(self.commit_volume)
         self.transport=Transport(self);self.transport.error.connect(self.status_message)
         self.transport.router_opener=self.load_audio_router
@@ -65,6 +68,12 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.setWindowIcon(QIcon(str(resource_root()/'assets'/'lingfeng.ico')))
         from lingfeng.platform.preferences import load_preferences
         preferences=load_preferences(user_data_dir());self._preferences=preferences
+        stored_lanes=preferences.get('roll_lane_visibility',{})
+        self.roll_lane_visibility={}
+        for surface in ('melody','harmony','melody_0','melody_1'):
+            settings=stored_lanes.get(surface,{}) if isinstance(stored_lanes,dict) else {}
+            if not isinstance(settings,dict):settings={}
+            self.roll_lane_visibility[surface]=dict(chords=settings.get('chords') is not False,drums=settings.get('drums') is True)
         from lingfeng.audio.velocity import set_options
         set_options(preferences.get('chord_velocity_options'))
         from lingfeng.platform.chord_preferences import load_preferences as load_chord_preferences
@@ -89,6 +98,23 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         set_roll_palettes(preferences.get('colors',{}))
         set_roll_coloring(preferences.get('roll_coloring',{}))
         set_note_degrees(preferences.get('show_note_degrees',True))
+        self.rhythm_guides=guide_preferences(preferences.get('rhythm_guides'))
+        from lingfeng.music.quantization import normalize_triplet_denominators
+        self.midi_import_triplets=normalize_triplet_denominators(preferences.get('midi_import_triplets'))
+        self.chord_highlight_enabled=preferences.get('chord_highlight_enabled',True) is not False
+        self.highlight_policy='follow' if preferences.get('highlight_policy')=='follow' else 'always'
+        hidden=preferences.get('thumbnail_hidden_pitches',[])
+        self.thumbnail_hidden_pitches={p for p in hidden if type(p) is int and 0<=p<=127} if isinstance(hidden,list) else set()
+        label=preferences.get('drum_note_label')
+        self.drum_note_label=label if label in ('name','velocity') else 'off'
+        self.drum_velocity_visible=preferences.get('drum_velocity_visible',True) is not False
+        saved_lanes=preferences.get('arrangement_visibility',{})
+        if not isinstance(saved_lanes,dict):saved_lanes={}
+        self.arrangement_visibility={'chords':saved_lanes.get('chords',True) is not False,'drums':saved_lanes.get('drums') is True}
+        self.drum_roll_lane_visible=preferences.get('drum_roll_lane_visible',True) is not False
+        self.drum_show_pitch=preferences.get('drum_show_pitch',False) is True
+        self.repeat_project=preferences.get('repeat_project',True) is not False
+        self._rhythm_guide_cache=None
         self.show_information=preferences.get('show_information',True)
         ruler=preferences.get('chord_ruler_scale',1);self.chord_ruler_scale=ruler if ruler in (0,.25,.5,1,2,'bar') else 1
         height=preferences.get('chord_lane_height',CHORD_LANE_DEFAULT_HEIGHT)
@@ -96,6 +122,8 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         tracks=preferences.get('navigator_tracks',['vocal','instrument'])
         if not isinstance(tracks,list):tracks=['vocal','instrument']
         self.navigator_tracks=[key for key in ('vocal','instrument','chords') if key in tracks]
+        self.navigator_layout='stacked' if preferences.get('navigator_layout')=='stacked' else 'pitch'
+        self.navigator_colors=navigator_colors(preferences.get('navigator_colors'))
         height=preferences.get('navigator_height')
         self.navigator_height=max(NAVIGATOR_MIN_HEIGHT,min(NAVIGATOR_MAX_HEIGHT,height)) if type(height) is int else None
         speed=preferences.get('roll_wheel_speed')
@@ -125,7 +153,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.play_button=IconButton('play');self.play_button.activated.connect(self.toggle_play);self.play_button.setObjectName('play');h.addWidget(self.play_button)
         self.replay_button=IconButton('replay');self.replay_button.activated.connect(self.replay);self.replay_button.doubleActivated.connect(self.return_to_start);h.addWidget(self.replay_button)
         self.loop=QCheckBox(tr('循环选区'));self.loop.toggled.connect(self.change_loop);h.addWidget(self.loop)
-        self.follow_playhead=QCheckBox(tr('跟随播放游标'));self.follow_playhead.setChecked(True);self.follow_playhead.setToolTip(tr('播放时自动滚动时间轴，使播放游标保持可见。'));h.addWidget(self.follow_playhead)
+        self.follow_playhead=QCheckBox(tr('跟随播放游标'));self.follow_playhead.setChecked(True);self.follow_playhead.setToolTip(tr('勾选时定位到当前游标，播放时继续跟随。已同步的窗口共用跟随设置。'));h.addWidget(self.follow_playhead)
         self.bpm=SizeControl(100,20,300);self.bpm.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus);self.bpm.setRange(20,300);self.bpm.setValue(self.project.bpm);self.bpm.setSuffix(' BPM');self.bpm.valueChanged.connect(self.set_bpm);self.bpm.setFixedWidth(108);h.addWidget(self.bpm)
         main.addWidget(header)
         self.stack=QStackedWidget();main.addWidget(self.stack,1)
@@ -189,13 +217,18 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         tools.addStretch();ed.addLayout(tools)
         self.roll=PianoRoll(self.project);ed.addWidget(self.roll,1)
         bottom=row();self.view_controls=RollViewControls(self.roll);tools.addWidget(self.view_controls.options);bottom.addWidget(self.view_controls);bottom.addStretch()
-        self.volume_sliders={};self.volume_labels={};self.mute_buttons={}
-        for key in ('melody','instrument','chords'):
+        self.volume_sliders={};self.volume_labels={};self.mute_buttons={};self.solo_buttons={}
+        for key in ('melody','instrument','chords','drums'):
             name=self.track_name(key)
             audio_group=QWidget();audio_row=QHBoxLayout(audio_group);audio_row.setContentsMargins(0,0,0,0);audio_row.setSpacing(6)
             label=QLabel(name);audio_row.addWidget(label)
-            mute=button(tr('静音'),self.update_audio,True);mute.setToolTip(name+' · '+tr('静音（试听状态，不改变导出 MIDI）'));audio_row.addWidget(mute);self.mute_buttons[key]=mute
+            for letter,buttons in (('S',self.solo_buttons),('M',self.mute_buttons)):
+                toggle=MixerToggle(letter);toggle.describe(name);buttons[key]=toggle
+                toggle.toggled.connect(self.update_audio);audio_row.addWidget(toggle)
             slider=QSlider(Qt.Orientation.Horizontal);slider.setRange(0,127);slider.setFixedWidth(85)
+            slider.setTracking(True)
+            slider.sliderPressed.connect(self.begin_volume_drag)
+            slider.sliderReleased.connect(self.end_volume_drag)
             value=QLabel();value.setFixedWidth(27);slider.setToolTip(tr('轨道音量 CC7，独立于音符力度'))
             slider.valueChanged.connect(lambda volume,k=key:self.change_volume(k,volume));audio_row.addWidget(slider);audio_row.addWidget(value);bottom.addWidget(audio_group)
             self.volume_sliders[key]=slider;self.volume_labels[key]=value
@@ -204,6 +237,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.bind_melody_roll(self.roll)
         self.roll.viewChanged.connect(lambda:self.sync_views(self.roll))
         self.organize_workspace()
+        self.chord_lane_height=max(self.chord_lane_height,self.chord_lane.minimum_tab_height())
         for lane in (self.chord_lane,self.roll.lane,self.harmony_window.roll.lane):
             self.register_chord_lane(lane)
         for navigator in (self.navigator,self.main_roll.navigator,self.harmony_window.roll.navigator):
@@ -228,6 +262,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         roll.auditionReleased.connect(lambda:self.transport.end_audition(role=audition_role()))
         roll.markerRequested.connect(self.edit_marker);roll.insertMeasureRequested.connect(self.insert_measure)
         roll.playRequested.connect(self.play_from);roll.contextRequested.connect(self.edit_context)
+        roll.markerEditRequested.connect(self.edit_context)
 
     def build_menu(self):
         file=self.menuBar().addMenu(tr('文件'));edit=self.menuBar().addMenu(tr('编辑'))
@@ -238,30 +273,54 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
                 from lingfeng.ui.keybindings import menu_shortcut
                 menu_shortcut(a,self,key,popup=False)
             menu.addAction(a);return a
-        action(file,tr('新建'),self.new,'new');action(file,tr('打开项目…'),self.open,'open');file.addSeparator();action(file,tr('保存'),self.save,'save');action(file,tr('另存为…'),lambda:self.save(True),'save_as');file.addSeparator()
+        action(file,tr('新建'),self.new,'new')
+        action(file,tr('打开项目…'),self.open,'open')
+        action(file,tr('恢复上次自动保存'),self.restore_recovery)
+        file.addSeparator()
+        action(file,tr('保存'),self.save,'save')
+        action(file,tr('另存为…'),lambda:self.save(True),'save_as')
+        file.addSeparator()
         import_menu=file.addMenu(tr('导入'))
-        action(import_menu,tr('ABC…'),self.import_abc);action(import_menu,tr('MIDI…'),self.import_midi)
+        action(import_menu,tr('MIDI…'),self.import_midi)
         action(import_menu,tr('MusicXML…'),self.import_musicxml)
+        action(import_menu,tr('ABC…'),self.import_abc)
         self.populate_export_menu(file.addMenu(tr('导出')))
-        action(file,tr('恢复上次自动保存'),self.restore_recovery);file.addSeparator();action(file,tr('载入演示练习'),self.load_demo)
         action(edit,tr('撤销'),self.undo,'undo');action(edit,tr('重做'),self.redo,'redo');edit.addSeparator();action(edit,tr('剪切选区'),self.cut_selection,'cut_selection');action(edit,tr('复制选区'),self.copy_selection,'copy_selection');action(edit,tr('粘贴到选区起点'),self.paste_selection,'paste_selection')
         edit.addSeparator()
         action(edit,tr('作品信息…'),self.project_info)
         self.lyrics_action=action(edit,tr('歌词编辑器…'),self.batch_lyrics);self.lyrics_action.setVisible(self.workspace=='score')
+        edit.addSeparator()
+        self.settings_action=action(edit,tr('设置…'),lambda:self.open_settings())
         tools=self.menuBar().addMenu(tr('工具'))
         action(tools,tr('和弦进行预览…'),self.preview_progressions)
-        action(tools,tr('在已打开的卷帘间切换'),lambda:self.cycle_open_roll(self.active_roll()),'cycle_roll')
-        settings=self.menuBar().addMenu(tr('设置'))
+        progressions_action=action(tools,tr('管理和弦进行…'),lambda:self.progression_settings())
+        tools.addSeparator()
+        action(tools,tr('管理和弦…'),lambda:self.chord_library('chords'))
+        action(tools,tr('管理和弦节奏型…'),lambda:self.chord_library('rhythms'))
+        action(tools,tr('管理鼓型…'),self.drum_pattern_library)
+        settings=self.settings_menu=QMenu(tr('设置'),edit)
         audio=settings.addMenu(tr('音源与输入'))
         action(audio,tr('音源与音色…'),self.sound_settings)
         action(audio,tr('MIDI 键盘输入…'),self.midi_input_settings)
-        action(settings,tr('音符与力度…'),self.velocity_preferences)
+        from lingfeng.music.quantization import GRID_DENOMINATORS
+        triplets=audio.addMenu(tr('MIDI 导入时识别的三连音'))
+        for denominator in GRID_DENOMINATORS:
+            item=triplets.addAction(f'1/{denominator}')
+            item.setCheckable(True)
+            item.setChecked(denominator in self.midi_import_triplets)
+            item.toggled.connect(lambda enabled,d=denominator:self.set_import_triplet(d,enabled))
+        playback=settings.addMenu(tr('播放与音符'))
+        action(playback,tr('音符与力度…'),self.velocity_preferences)
+        self.repeat_project_action=playback.addAction(tr('播放到曲末后从第一小节继续'))
+        self.repeat_project_action.setCheckable(True)
+        self.repeat_project_action.setChecked(self.repeat_project)
+        self.repeat_project_action.toggled.connect(self.change_repeat_project)
         chords=settings.addMenu(tr('和弦'))
         action(chords,tr('和弦性质…'),self.chord_preferences)
         action(chords,tr('和弦音级快捷键…'),self.chord_degree_shortcuts)
-        action(chords,tr('管理和弦进行…'),self.progression_settings)
+        chords.addAction(progressions_action)
         from lingfeng.platform.rhythm_preferences import enabled as rhythm_recognition_enabled
-        self.rhythm_recognition_action=chords.addAction(tr('节奏型识别'))
+        self.rhythm_recognition_action=chords.addAction(tr('和弦伴奏节奏型识别'))
         self.rhythm_recognition_action.setCheckable(True);self.rhythm_recognition_action.setChecked(rhythm_recognition_enabled())
         self.rhythm_recognition_action.setToolTip(tr('关闭后停止所有自动节奏型识别，和弦轨隐藏节奏型；编辑保留实际 MIDI。重新开启后沿用各和弦的独立识别设置。'))
         self.rhythm_recognition_action.toggled.connect(self.change_rhythm_recognition)
@@ -270,11 +329,72 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.instrument_recognition_action.setCheckable(True)
         self.instrument_recognition_action.setChecked(include_instrument_in_recognition())
         self.instrument_recognition_action.toggled.connect(self.change_instrument_recognition)
-        settings.addSeparator()
-        roll_display=settings.addMenu(tr('卷帘显示'))
-        action(roll_display,tr('和弦轨高度…'),self.choose_chord_lane_height)
-        action(roll_display,tr('卷帘滚轮速度…'),self.choose_roll_wheel_speed)
-        navigator=roll_display.addMenu(tr('导航器'));navigator.setToolTipsVisible(True)
+        editing=settings.addMenu(tr('编辑与导航'))
+        from lingfeng.ui.settings_dialog import wheel_speed_control, navigator_height_control
+        wheel_action=action(editing,tr('卷帘滚轮速度…'),self.choose_roll_wheel_speed)
+        wheel_action.settings_control_factory=lambda parent:wheel_speed_control(self,parent)
+        action(editing,tr('右键菜单…'),self.context_menu_preferences)
+        action(editing,tr('快捷键设置…'),self.keybinding_settings)
+        languages=settings.addMenu(tr('语言 / Language'));language_group=QActionGroup(languages);language_group.setExclusive(True)
+        for label,code in [(tr('简体中文'),'zh'),('English','en')]:
+            item=action(languages,label,lambda checked=False,c=code:self.change_language(c));item.setCheckable(True);item.setChecked(code==self.language);language_group.addAction(item)
+
+        view=self.view_menu
+        separator=view.addSeparator()
+        cycle=action(view,tr('在已打开的卷帘间切换'),lambda:self.cycle_open_roll(self.active_roll()),'cycle_roll')
+        display_separator=view.addSeparator()
+        arrangement=view.addMenu(tr('轨道与导航'))
+        roll_display=view.addMenu(tr('卷帘显示'))
+        themes=view.addMenu(tr('外观'))
+        self.view_preference_actions=[separator,cycle,display_separator,arrangement.menuAction(),roll_display.menuAction(),themes.menuAction()]
+        for key in ('chords','drums'):arrangement.addAction(self.visibility_actions[key])
+        arrangement.addSeparator()
+        action(arrangement,tr('和弦／节奏轨高度…'),self.choose_chord_lane_height)
+        from lingfeng.ui.guide_dialog import ThumbnailPiecesMenu
+        self.thumbnail_menu=ThumbnailPiecesMenu(tr('节奏块缩略图鼓件'),arrangement)
+        arrangement.addMenu(self.thumbnail_menu)
+        self.thumbnail_menu.aboutToShow.connect(self.populate_thumbnail_menu)
+        from lingfeng.ui.guide_dialog import RhythmGuideMenu
+        guides=roll_display.addMenu(tr('轨道高亮'))
+        self.chord_highlight_action=guides.addAction(tr('启用和弦高亮'))
+        self.chord_highlight_action.setCheckable(True)
+        self.chord_highlight_action.setChecked(self.chord_highlight_enabled)
+        self.chord_highlight_action.toggled.connect(self.change_chord_highlight)
+        self.rhythm_highlight_action=guides.addAction(tr('启用节奏高亮'))
+        self.rhythm_highlight_action.setCheckable(True)
+        self.rhythm_highlight_action.setChecked(self.rhythm_guides['enabled'])
+        self.rhythm_highlight_action.toggled.connect(lambda checked:self.change_rhythm_guide('enabled',checked))
+        group=QActionGroup(guides)
+        self.highlight_policy_actions={}
+        guides.addSeparator()
+        for key,label in [('always','始终显示已启用的高亮'),('follow','高亮跟随当前和弦轨或节奏轨')]:
+            item=guides.addAction(tr(label));item.setCheckable(True);group.addAction(item)
+            item.setChecked(self.highlight_policy==key)
+            item.triggered.connect(lambda checked=False,k=key:self.change_highlight_policy(k))
+            self.highlight_policy_actions[key]=item
+        self.rhythm_guide_menu=RhythmGuideMenu(tr('节奏组提示'),guides)
+        guides.addMenu(self.rhythm_guide_menu)
+        self.populate_rhythm_guide_menu()
+        drum_display=roll_display.addMenu(tr('节奏卷帘'))
+        labels=drum_display.addMenu(tr('鼓点标签'))
+        label_group=QActionGroup(labels)
+        self.drum_label_actions={}
+        for key,title in [('off','隐藏音符注释'),('name','鼓件名称'),('velocity','力度值')]:
+            item=labels.addAction(tr(title))
+            item.setCheckable(True)
+            label_group.addAction(item)
+            item.setChecked(self.drum_note_label==key)
+            item.triggered.connect(lambda checked=False,k=key:self.change_drum_display(label=k))
+            self.drum_label_actions[key]=item
+        self.drum_velocity_action=drum_display.addAction(tr('显示力度窗格'))
+        self.drum_velocity_action.setCheckable(True)
+        self.drum_velocity_action.setChecked(self.drum_velocity_visible)
+        self.drum_velocity_action.toggled.connect(lambda visible:self.change_drum_display(velocity=visible))
+        self.drum_pitch_action=drum_display.addAction(tr('显示鼓件 MIDI 音高'))
+        self.drum_pitch_action.setCheckable(True)
+        self.drum_pitch_action.setChecked(self.drum_show_pitch)
+        self.drum_pitch_action.toggled.connect(lambda visible:self.change_drum_display(pitch=visible))
+        navigator=arrangement.addMenu(tr('导航器'));navigator.setToolTipsVisible(True)
         self.navigator_track_actions={}
         for key,label in [('vocal','人声'),('instrument','乐器'),('chords','和弦')]:
             item=navigator.addAction(tr(label));item.setCheckable(True);item.setChecked(key in self.navigator_tracks)
@@ -285,9 +405,11 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.navigator_auto_height_action=navigator.addAction(tr('按轨道数量自动调整高度'))
         self.navigator_auto_height_action.setCheckable(True);self.navigator_auto_height_action.setChecked(self.navigator_height is None)
         self.navigator_auto_height_action.toggled.connect(self.change_navigator_auto_height)
-        action(navigator,tr('导航器高度…'),self.choose_navigator_height)
-        interface=settings.addMenu(tr('界面与操作'))
-        themes=interface.addMenu(tr('外观'));group=QActionGroup(self);group.setExclusive(True);self.theme_actions={}
+        navigator_height_action=action(navigator,tr('导航器高度…'),self.choose_navigator_height)
+        navigator_height_action.settings_control_factory=lambda parent:navigator_height_control(self,parent)
+        from lingfeng.ui.navigator_settings import add_navigator_settings
+        add_navigator_settings(self,settings,navigator,navigator_height_action)
+        group=QActionGroup(themes);group.setExclusive(True);self.theme_actions={}
         for label,code in [(tr('浅色'),'light'),(tr('深色'),'dark')]:
             item=action(themes,label,lambda checked=False,c=code:self.set_theme(c,True));item.setCheckable(True);group.addAction(item);self.theme_actions[code]=item
         import lingfeng.ui.theme as theme
@@ -295,8 +417,16 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.note_degrees_action=roll_display.addAction(tr('显示音符音级数字'));self.note_degrees_action.setCheckable(True);self.note_degrees_action.setChecked(theme.SHOW_NOTE_DEGREES)
         self.note_degrees_action.setToolTip(tr('全局显示或隐藏旋律、和弦卷帘音符上的 1–7 及变化音记号；不改变谱面或 MIDI。'))
         self.note_degrees_action.toggled.connect(self.change_note_degrees)
-        self.information_action=interface.addAction(tr('显示底部信息提示'));self.information_action.setCheckable(True);self.information_action.setChecked(self.show_information);self.information_action.toggled.connect(self.change_information)
-        ruler=roll_display.addMenu(tr('和弦轨辅助时间尺'));group=QActionGroup(self);group.setExclusive(True);self.chord_ruler_actions={}
+        from lingfeng.platform.chord_preferences import relative_major_enabled
+        self.relative_major_action=roll_display.addAction(tr('按关系大调显示音级与和弦'))
+        self.relative_major_action.setToolTip(tr('在 A 小调中，A 标为 6，Am 标为 vi。卷帘按小节的实际调式染色，小节栏显示实际主音和调式。'))
+        self.relative_major_action.setCheckable(True)
+        self.relative_major_action.setChecked(relative_major_enabled())
+        self.relative_major_action.toggled.connect(self.change_relative_major)
+        editing.addAction(self.relative_major_action)
+        themes.addSeparator()
+        self.information_action=themes.addAction(tr('显示底部信息提示'));self.information_action.setCheckable(True);self.information_action.setChecked(self.show_information);self.information_action.toggled.connect(self.change_information)
+        ruler=arrangement.addMenu(tr('和弦轨辅助时间尺'));group=QActionGroup(self);group.setExclusive(True);self.chord_ruler_actions={}
         for title,value in [('关闭',0),('1/4 拍',.25),('1/2 拍',.5),('1 拍',1),('2 拍',2),('1 小节','bar')]:
             item=ruler.addAction(tr(title));item.setCheckable(True);item.setChecked(value==self.chord_ruler_scale);group.addAction(item);self.chord_ruler_actions[value]=item
             item.triggered.connect(lambda checked=False,v=value:self.change_chord_ruler(v))
@@ -320,14 +450,10 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         for title,value in [('升号 #','sharp'),('降号 b','flat')]:
             item=accidentals.addAction(tr(title));item.setCheckable(True);item.setChecked(theme.ACCIDENTAL_PREFERENCE==value);accidental_group.addAction(item)
             item.triggered.connect(lambda checked=False,v=value:self.change_accidentals(v))
-        interface.addSeparator()
-        action(interface,tr('右键菜单…'),self.context_menu_preferences)
-        action(interface,tr('快捷键设置…'),self.keybinding_settings)
-        interface.addSeparator()
-        languages=interface.addMenu(tr('语言 / Language'));language_group=QActionGroup(self);language_group.setExclusive(True)
-        for label,code in [(tr('简体中文'),'zh'),('English','en')]:
-            item=action(languages,label,lambda checked=False,c=code:self.change_language(c));item.setCheckable(True);item.setChecked(code==self.language);language_group.addAction(item)
         help_menu=self.menuBar().addMenu(tr('帮助'));action(help_menu,tr('操作说明'),self.help)
+        action(help_menu,tr('节奏轨使用指南'),lambda:HelpDialog(self,topic='节奏块与独立卷帘').exec())
+        action(help_menu,tr('载入演示练习'),self.load_demo)
+        help_menu.addSeparator()
         action(help_menu,tr('关于伶风'),lambda:HelpDialog(self,about=True).exec())
         bar=self.menuBar();bar.setSizePolicy(QSizePolicy.Policy.Maximum,QSizePolicy.Policy.Preferred);self.title_bar=TitleBar(self,bar);self.setMenuWidget(self.title_bar)
 
@@ -339,12 +465,106 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.statusBar().showMessage(text,18000)
 
     def shared_footers(self):
-        return (self.audio_footer,self.melody_volume,self.harmony_window.volume_controls,self.score_footer,
-                *(pane.volume_controls for pane in self.melody_floats.values()))
+        footers=(self.audio_footer,self.melody_volume,self.harmony_window.volume_controls,self.score_footer,
+                 *(pane.volume_controls for pane in self.melody_floats.values()))
+        return (*footers,self.drum_window.volume_controls) if self.drum_window else footers
 
     def change_information(self,visible):
         self.show_information=bool(visible)
         for footer in self.shared_footers():footer.set_status(self.statusBar().currentMessage())
+        self.save_preferences()
+
+    def populate_rhythm_guide_menu(self):
+        menu=self.rhythm_guide_menu
+        menu.clear()
+        self.rhythm_guide_actions={}
+        master=menu.addAction(tr('显示节奏组提示'))
+        master.setCheckable(True)
+        master.setChecked(self.rhythm_guides['enabled'])
+        master.toggled.connect(lambda checked:self.change_rhythm_guide('enabled',checked))
+        self.rhythm_guide_actions['enabled']=master
+        menu.addAction(tr('设置提示线…'),self.edit_rhythm_guides)
+        if self.rhythm_guides['items']:menu.addSeparator()
+        for row in self.rhythm_guides['items']:
+            key=row['piece']
+            item=menu.addAction(tr(GUIDE_PIECES[key]))
+            item.setCheckable(True)
+            item.setChecked(row['enabled'])
+            item.setProperty('guideColor',row['color'])
+            item.setEnabled(self.rhythm_guides['enabled'])
+            item.toggled.connect(lambda checked,k=key:self.change_rhythm_guide(k,checked))
+            self.rhythm_guide_actions[key]=item
+
+    def edit_rhythm_guides(self):
+        from lingfeng.ui.guide_dialog import RhythmGuideDialog
+        dialog=RhythmGuideDialog(self.rhythm_guides,self)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self.rhythm_guides=guide_preferences(dialog.value())
+            self.populate_rhythm_guide_menu()
+            self.refresh_rhythm_guides()
+
+    def change_rhythm_guide(self,key,visible):
+        if key=='enabled':
+            self.rhythm_guides['enabled']=visible
+            for action in (self.rhythm_highlight_action,self.rhythm_guide_actions['enabled']):
+                with QSignalBlocker(action):action.setChecked(visible)
+            for row in self.rhythm_guides['items']:
+                self.rhythm_guide_actions[row['piece']].setEnabled(visible)
+        else:
+            for row in self.rhythm_guides['items']:
+                if row['piece']==key:row['enabled']=visible
+        self.refresh_rhythm_guides()
+
+    def refresh_rhythm_guides(self):
+        with QSignalBlocker(self.rhythm_highlight_action):
+            self.rhythm_highlight_action.setChecked(self.rhythm_guides['enabled'])
+        self.refresh_track_highlights()
+        for roll in self.editing_rolls():
+            roll.paint_revision+=1
+            roll.viewport().update()
+        self.save_preferences()
+
+    def highlight_track_for_roll(self,roll):
+        if roll is not self.main_roll and (self.workspace=='score' or self.roll_pane(roll).isFloating()):
+            return getattr(roll,'active_track',None)
+        return self.chord_lane.active_track
+
+    def refresh_track_highlights(self):
+        if not getattr(self,'workspace_ready',False):return
+        for roll in self.editing_rolls():
+            active=self.highlight_track_for_roll(roll) if self.highlight_policy=='follow' else None
+            always=self.highlight_policy=='always'
+            chord=self.chord_highlight_enabled and (always or active=='chords')
+            rhythm=self.rhythm_guides['enabled'] and (always or active=='drums')
+            if (getattr(roll,'show_chord_highlight',None),getattr(roll,'show_rhythm_highlight',None))!=(chord,rhythm):
+                roll.show_chord_highlight=chord;roll.show_rhythm_highlight=rhythm
+                roll.paint_revision+=1;roll.viewport().update()
+
+    def change_chord_highlight(self,enabled):
+        self.chord_highlight_enabled=enabled
+        self.refresh_track_highlights();self.save_preferences()
+
+    def change_highlight_policy(self,policy):
+        self.highlight_policy=policy
+        self.refresh_track_highlights();self.save_preferences()
+
+    def populate_thumbnail_menu(self):
+        from lingfeng.ui.drum_roll import kit_name
+        menu=self.thumbnail_menu;menu.clear()
+        pitches=self.drum_lane.thumbnails().visible_pitches(set())
+        if not pitches:
+            menu.addAction(tr('当前工程没有鼓点')).setEnabled(False)
+            return
+        for pitch in pitches:
+            action=menu.addAction(kit_name(pitch))
+            action.setData(pitch);action.setCheckable(True)
+            action.setChecked(pitch not in self.thumbnail_hidden_pitches)
+            action.toggled.connect(lambda shown,p=pitch:self.change_thumbnail_piece(p,shown))
+
+    def change_thumbnail_piece(self,pitch,shown):
+        if shown:self.thumbnail_hidden_pitches.discard(pitch)
+        else:self.thumbnail_hidden_pitches.add(pitch)
+        self.thumbnailPiecesChanged.emit()
         self.save_preferences()
 
     def change_chord_ruler(self,value):
@@ -361,22 +581,38 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         lane.chordHeightChanged.connect(self.set_chord_lane_height)
 
     def set_chord_lane_height(self,height):
-        self.chord_lane_height=max(minimum_chord_lane_height(),min(CHORD_LANE_MAX_HEIGHT,height))
+        self.chord_lane_height=max(self.chord_lane.minimum_tab_height(),minimum_chord_lane_height(),
+                                   min(CHORD_LANE_MAX_HEIGHT,height))
         for lane in self._chord_height_lanes:lane.set_chord_height(self.chord_lane_height)
         self.save_preferences()
 
     def choose_chord_lane_height(self):
         height,accepted=QInputDialog.getInt(
-            self,tr('和弦轨高度'),tr('和弦轨高度（像素）'),self.chord_lane_height,
-            minimum_chord_lane_height(),CHORD_LANE_MAX_HEIGHT)
+            self,tr('和弦／节奏轨高度'),tr('高度（像素）'),self.chord_lane_height,
+            max(self.chord_lane.minimum_tab_height(),minimum_chord_lane_height()),CHORD_LANE_MAX_HEIGHT)
         if accepted:self.set_chord_lane_height(height)
 
     def register_navigator(self,navigator):
         if navigator in self._navigators:return
         self._navigators.append(navigator)
         navigator.set_visible_tracks(self.navigator_tracks)
+        navigator.set_appearance(self.navigator_layout,self.navigator_colors)
         navigator.set_navigator_height(self.navigator_height)
         navigator.navigatorHeightChanged.connect(self.set_navigator_height)
+
+    def set_navigator_appearance(self,layout,colors):
+        self.navigator_layout='stacked' if layout=='stacked' else 'pitch'
+        self.navigator_colors=navigator_colors(colors)
+        for navigator in self._navigators:
+            navigator.set_appearance(self.navigator_layout,self.navigator_colors)
+        self.save_preferences()
+
+    def set_import_triplet(self,denominator,enabled):
+        sizes=set(self.midi_import_triplets)
+        if enabled:sizes.add(denominator)
+        else:sizes.discard(denominator)
+        self.midi_import_triplets=tuple(sorted(sizes))
+        self.save_preferences()
 
     def set_navigator_track(self,key,visible):
         if key not in ('vocal','instrument','chords'):return
@@ -411,10 +647,13 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             self,tr('卷帘滚轮速度'),tr('纵向滚动倍率（默认 2 倍）'),self.roll_wheel_speed,
             WHEEL_SCROLL_MIN,WHEEL_SCROLL_MAX,2,step=0.25,
         )
-        if accepted:
-            self.roll_wheel_speed=speed
-            for roll in self.editing_rolls():roll.verticalScrollBar().wheel_speed=speed
-            self.save_preferences()
+        if accepted:self.set_roll_wheel_speed(speed)
+
+    def set_roll_wheel_speed(self,speed):
+        self.roll_wheel_speed=speed
+        for roll in self.editing_rolls():roll.verticalScrollBar().wheel_speed=speed
+        if self.drum_window:self.drum_window.grid.verticalScrollBar().wheel_speed=speed
+        self.save_preferences()
 
     def mutate(self,label,operation,keep_playing=True,recording=False,source=None,preserve_chord_move=False,score_spellings=False):
         location=self.history_location(source)
@@ -442,12 +681,11 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
 
     def resume_edited_playback(self,tick):
         tick=max(0,min(int(tick),self.project.end-1))
-        a,b=self.loop_bounds()
-        loop=self.loop_active() and a<=tick<b
-        self.transport.play(self.project,tick,b if loop else self.project.end,loop,volumes=self.effective_volumes(),loop_start=a)
+        self.start_project_playback(tick)
         self.transport_active=True;self.show_cursor(tick);self.update_transport_buttons()
 
     def refresh(self,score_spellings=False):
+        self._rhythm_guide_cache=None
         if self.normalize_score_style():self.dirty=True
         self.loading=True
         self.subtitle.setText(self.project.title+(tr('  ·  未保存') if self.dirty else tr('  ·  本地项目')))
@@ -491,7 +729,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             if self.project.notation.get('font_layout_version')!=45:self.prepare_score_font()
             self.prepare_recommended_score_font()
             self.compose_float_state=(self.melody_window.isFloating(),self.harmony_window.isFloating())
-            self.compose_view_state={key:self.visibility_actions[key].isChecked() for key in ('melody','harmony','chords')}
+            self.compose_view_state={key:self.visibility_actions[key].isChecked() for key in ('melody','harmony','chords','drums')}
             self.compose_float_open=(self.melody_window.floating_visible,self.harmony_window.floating_visible)
             self.melody_window.setFloating(False);self.harmony_window.setFloating(False)
         self.workspace=workspace;self.score_view.canvas.suspended=workspace!='score'
@@ -604,12 +842,22 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             if self.project.notation['font_size']!=value:
                 self.project.notation['font_size']=value;self.dirty=True;self.refresh()
 
+    def begin_volume_drag(self):
+        self.commit_volume()
+        self.dragging_volume=True
+
+    def end_volume_drag(self):
+        self.dragging_volume=False
+        self.commit_volume()
+
     def change_volume(self,key,value):
         if self.loading:return
         # Live CC7: moving a volume control does not stop the transport.
         if self.volume_before is None:self.volume_before=HistoryState(self.project.to_dict(),self.history_location(),self.undo_history[-1] if self.undo_history else None)
-        self.volume_timer.start()
-        self.project.volumes[key]=value;self.dirty=True;self.volume_labels[key].setText(str(value))
+        if not self.dragging_volume:self.volume_timer.start()
+        if key=='drums':self.project.drum_volume=value
+        else:self.project.volumes[key]=value
+        self.dirty=True;self.volume_labels[key].setText(str(value))
         self.subtitle.setText(self.project.title+tr('  ·  未保存'))
         try:self.update_audio()
         except RuntimeError as exc:self.status_message(tr(str(exc)))
@@ -718,7 +966,6 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if surface=='melody':return self.roll
         if surface=='harmony':return self.harmony_window.roll
         if self.workspace=='score':return self.harmony_window.roll if self.current_score_panel()=='harmony' else self.roll
-        if self.workspace=='compose' and self.melody_window.isHidden() and self.visibility_actions['harmony'].isChecked():return self.harmony_window.roll
         if self.harmony_window and ((self.harmony_window.isFloating() and self.harmony_window.isActiveWindow()) or (focus and self.harmony_window.isAncestorOf(focus))):return self.harmony_window.roll
         if getattr(self,'last_main_surface',None)=='harmony' and not self.harmony_window.isFloating() and self.visibility_actions['harmony'].isChecked():return self.harmony_window.roll
         return self.roll
@@ -726,11 +973,13 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
     def keybinding_settings(self):
         from lingfeng.ui.keybindings import KeyBindingsDialog
         dialog=KeyBindingsDialog(self.keybindings,self)
-        if dialog.exec()==QDialog.DialogCode.Accepted:
+        def apply():
             self.keybindings=dialog.value();self.save_preferences();self.update_shortcuts();self.update_transport_buttons()
+        self.edit_setting(dialog,apply)
 
     def update_shortcuts(self):
         from lingfeng.ui.keybindings import menu_shortcut
+        if getattr(self,'drum_window',None):self.drum_window.update_shortcuts()
         for action in self.findChildren(QAction):
             command=action.property('shortcutCommand')
             if command:menu_shortcut(action,self,command,popup=bool(action.property('shortcutPopup')))
@@ -899,7 +1148,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
                 roll.selection=[list(pair) for pair in ranges];roll.refresh_timeline()
         if getattr(self,'workspace_ready',False):self.timeline.update()
 
-    def edit_context(self,ranges):
+    def edit_context(self,ranges,kind=None):
         from lingfeng.music.timing import selected_measures
         parent,origin=self.edit_dialog_origin()
         bars=selected_measures(self.project,ranges)
@@ -909,20 +1158,22 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             for roll in self.editing_rolls():roll.selection=copy.deepcopy(ranges);roll.refresh()
             self.update_shared_views()
         select_bars()
-        dialog=MarkerDialog(self.project,bars[0],parent,bars=bars)
+        dialog=MarkerDialog(self.project,bars[0],parent,bars=bars,kind=kind)
         if dialog.exec()==QDialog.DialogCode.Accepted:
             values=dialog.value()
-            if not self.confirm_meter_trim(bars,values['numerator'],values['denominator'],parent):
+            if 'numerator' in values and not self.confirm_meter_trim(bars,values['numerator'],values['denominator'],parent):
                 self.restore_dialog_origin(parent,origin);return
-            if self.mutate(tr('已将拍号与调性应用到所选小节'),lambda p:p.set_markers(bars,**values,allow_trim=True),source=origin):
+            labels={'key': tr('已将调号应用到所选小节'), 'meter': tr('已将拍号应用到所选小节')}
+            if self.mutate(labels.get(kind,tr('已将拍号与调性应用到所选小节')),lambda p:p.set_markers(bars,**values,allow_trim=True),source=origin):
                 select_bars()
         self.restore_dialog_origin(parent,origin)
 
     def confirm_meter_trim(self,bars,numerator,denominator,parent=None):
         from lingfeng.music.meter import losses
-        melody,chords,rap=losses(self.project,bars,numerator,denominator)
-        if not any((melody,chords,rap)):return True
+        melody,chords,rap,drums=losses(self.project,bars,numerator,denominator,include_drums=True)
+        if not any((melody,chords,rap,drums)):return True
         message=tr('缩短小节将删除或截断 {0} 个旋律音符、{1} 个和弦音符及 {2} 个说唱节奏事件，并裁切和弦区间、重新识别节奏型。是否继续？此操作可以撤销。',melody,chords,rap)
+        if drums:message=tr('受影响的鼓点数量为 {0}。',drums)+'\n'+message
         return QMessageBox.question(parent or self,tr('确认缩短小节'),message,QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
 
     def propagate_marker(self,index,kind):
@@ -1029,7 +1280,9 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
 
     def score_bar_clicked(self,bar):
         if not 0<=bar<len(self.project.measures):return
-        self.roll.selection=[self.project.starts[bar:bar+2]];self.selection_changed(self.roll.selection);self.roll.ensure_tick(self.project.starts[bar]);self.roll.refresh()
+        canvas=self.score_view.canvas
+        self.roll.selection=[] if canvas.selection_unit=='measure' and not canvas.selected_bars else [self.project.starts[bar:bar+2]]
+        self.selection_changed(self.roll.selection);self.roll.ensure_tick(self.project.starts[bar]);self.roll.refresh()
 
     def batch_lyrics(self,*,key='lyrics'):
         if self.workspace!='score' and not self.switch_workspace('score'):return
@@ -1048,7 +1301,13 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             if not ok:return
             if name==choices[0]:name=''
         name=section_name(name)
-        self.mutate(tr('已设置段落标记'),lambda p:[setattr(p.measures[i],'section',name) for i in bars])
+        def update(project):
+            for index in bars:
+                measure=project.measures[index]
+                points=dict(measure.section_points()) if name else {}
+                if name:points[0]=name
+                measure.set_section_points(points.items())
+        self.mutate(tr('已设置段落标记'),update)
 
     def project_info(self):
         title,ok=QInputDialog.getText(self,tr('作品信息'),tr('标题：'),text=self.project.title)
@@ -1058,6 +1317,8 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if not self.loading:self.mutate(tr('已更新速度'),lambda p:setattr(p,'bpm',value))
 
     def copy_selection(self):
+        lane=self.focused_drum_lane()
+        if lane:return lane.command('copy_selection')
         roll=self.active_roll()
         if getattr(roll,'edit_target','notes')=='chords' and roll.selected_chords:self.chord_command('copy',set(roll.selected_chords),roll);return
         if roll.selected_ids:self.note_command(roll,'copy:direct');return
@@ -1086,16 +1347,25 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
                     for n in c.notes:n.event_id=identities[(n.start,n.pitch)]
                     c.start-=anchor;chords.append(c)
         self.clipboard_meters=chord_meters
-        self.clipboard=(notes,chords,limit-anchor,instrument)
-        self.status_message(tr('已复制 {0} 个音符与 {1} 个和弦；在目标选区按 Ctrl+V', len(notes)+len(instrument), len(chords)))
+        from lingfeng.music.drum_clipboard import DrumClipboard
+        drums=DrumClipboard.capture(self.project,self.drum_lane.arrangement(),ranges)
+        self.clipboard=(notes,chords,limit-anchor,instrument,drums)
+        drum_count=sum(b.id not in drums.implicit for b,_ in drums.entries)
+        if drum_count:
+            self.status_message(tr('已复制 {0} 个音符、{1} 个和弦与 {2} 个节奏块',len(notes)+len(instrument),len(chords),drum_count))
+        else:self.status_message(tr('已复制 {0} 个音符与 {1} 个和弦；在目标选区按 Ctrl+V', len(notes)+len(instrument), len(chords)))
 
     def cut_selection(self):
+        lane=self.focused_drum_lane()
+        if lane:return lane.command('cut_selection')
         roll=self.active_roll()
         if roll.edit_target=='chords' and roll.selected_chords:
             self.chord_command('cut',set(roll.selected_chords),roll)
         elif roll.selected_ids:self.note_command(roll,'cut')
 
     def select_all(self):
+        lane=self.focused_drum_lane()
+        if lane:return lane.command('select_all')
         if self.edit_surface(QApplication.focusWidget())=='score':
             self.score_view.canvas.select_all();return
         roll=self.active_roll()
@@ -1104,6 +1374,8 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             self.select_element('notes',roll);roll.selected_ids={n.id for n in roll.notes};roll.selected_note=next(iter(roll.selected_ids),'');roll.refresh_note_selection()
 
     def paste_selection(self):
+        lane=self.focused_drum_lane()
+        if lane:return lane.command('paste_selection')
         if self.clipboard_kind=='chords':
             roll=self.active_roll();self.chord_command('paste',roll.position_tick(),roll);return
         if self.note_clipboard and self.clipboard_kind in ('notes','cut_notes',None):
@@ -1111,6 +1383,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if not self.clipboard or self.clipboard_kind not in ('range',None):return
         notes,chords,_=self.clipboard[:3]
         instrument=self.clipboard[3] if len(self.clipboard)>3 else []
+        drums=self.clipboard[4] if len(self.clipboard)>4 else None
         if not self.roll.selection:return
         start=self.roll.selection[0][0]
         if not 0<=start<self.project.end:return
@@ -1119,8 +1392,8 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         limit=self.project.end
         melody_sources=tuple([n for n in source if n.start+start<limit and n.duration>0] for source in (notes,instrument))
         chord_limit=min(limit,region_at(self.project,start)[1])
-        if not any(melody_sources) and not any(c.start+start<chord_limit for c in chords):return
-        note_ids=(set(),set());chord_ids=set()
+        if not any(melody_sources) and not any(c.start+start<chord_limit for c in chords) and not (drums and any(b.start+start<limit for b,_ in drums.entries)):return
+        note_ids=(set(),set());chord_ids=set();drum_ids=set()
         def op(p):
             from lingfeng.engraving.lyrics import detach, edit_lyric_track
             for track,source in enumerate(melody_sources):
@@ -1129,9 +1402,11 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
                     n=copy.deepcopy(old);n.id=uid();n.start+=start;n.duration=min(n.duration,p.end-n.start);n.lyric=''
                     p.add_note(n,overwrite=True,track=track);note_ids[track].add(n.id)
             chord_ids.update(ChordClipboard(chords).paste(p,start,packed=False))
+            if drums:drum_ids.update(drums.paste(p,start,packed=False))
         source=self.active_roll()
         if self.mutate(tr('已粘贴选区'),op,source=source):
             self.select_pasted_range(note_ids,chord_ids,source)
+            self.drum_lane.selected=drum_ids;self.drum_lane.update()
 
     def undo(self):
         self.restore_history(self.undo_history,self.redo_history)
@@ -1151,14 +1426,29 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             from lingfeng.platform.preferences import save_preferences
             self._preferences=save_preferences(user_data_dir(),{
                 'degree_chord_sizes':list(degree_chord_sizes()),
+                'midi_import_triplets':list(self.midi_import_triplets),
                 'roll_wheel_speed':self.roll_wheel_speed,
+                'roll_lane_visibility':self.roll_lane_visibility,
+                'rhythm_guides':dict(self.rhythm_guides),
+                'chord_highlight_enabled':self.chord_highlight_enabled,'highlight_policy':self.highlight_policy,
+                'thumbnail_hidden_pitches':sorted(self.thumbnail_hidden_pitches),
+                'drum_note_label':self.drum_note_label,'drum_velocity_visible':self.drum_velocity_visible,
+                'arrangement_visibility':dict(self.arrangement_visibility),'drum_roll_lane_visible':self.drum_roll_lane_visible,
+                'drum_show_pitch':self.drum_show_pitch,
+                'repeat_project':self.repeat_project,
+                'navigator_layout':self.navigator_layout,'navigator_colors':self.navigator_colors,
                 'theme':'dark' if is_dark() else 'light','language':self.language,'colors':CUSTOM_PALETTES,'roll_coloring':ROLL_COLORING,'show_note_degrees':SHOW_NOTE_DEGREES,'show_information':self.show_information,'chord_ruler_scale':self.chord_ruler_scale,'chord_lane_height':self.chord_lane_height,'navigator_tracks':list(self.navigator_tracks),'navigator_height':self.navigator_height,'chord_order':QUALITY_ORDER,'chord_edit_options':self.chord_edit_options,'chord_velocity_options':velocity_options(),'keybindings':self.keybindings,'last_project_dir':self.last_project_dir,'progression_presets':self.progression_presets,'progression_catalog_version':CATALOG_VERSION,'accidental_preference':ACCIDENTAL_PREFERENCE,**settings_dict(include_recognition=True),**menu_settings_dict(),**rhythm_settings_dict()},getattr(self,'_preferences',{}))
         except OSError as exc:self.status_message(tr('偏好设置未保存：{0}',exc))
 
     def change_language(self,language,persist=True):
         if self.language==language:return
+        settings_geometry=None
+        if self.settings_dialog is not None:
+            settings_geometry=self.settings_dialog.saveGeometry()
+            self.settings_dialog.close()
         workspace=self.workspace;editing=self.edit_toggle.isChecked();theme='dark' if is_dark() else 'light'
         session=dict(mutes={k:b.isChecked() for k,b in self.mute_buttons.items()},loop=self.loop.isChecked(),follow=self.follow_playhead.isChecked(),dock_height=self.dock_height.currentData())
+        session['solos']=self.soloed_tracks()
         session.update(visibility={k:a.isChecked() for k,a in self.visibility_actions.items()},melody_float=self.melody_window.isFloating(),score_float=self.score_tools.isFloating(),tab=self.score_tabs.currentIndex(),logic=self.logic_panel.export_state(),track_sizes=self.tracks.sizes())
         session['timeline_views']=[dict(zoom=r.zoom,scroll=r.horizontalScrollBar().value(),grid=r.grid,grid_bars=r.grid_bars,height=r.row_height,compact=r.compact,pitch_range=r.pitch_range,manual_pitch_range=r.manual_pitch_range) for r in (self.main_roll,self.roll,self.harmony_window.roll)]
         session['timeline_sync']=(self.melody_sync.isChecked(),self.harmony_window.sync.isChecked());session['view_follow']=(self.melody_transport.follow.isChecked(),self.harmony_window.transport_controls.follow.isChecked());session['compose_floats']=self.compose_float_state
@@ -1170,6 +1460,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         session['melody_visibility']={track:action.isChecked() for track,action in self.melody_view_actions.items()}
         session['melody_floats']={track:pane.view_state() for track,pane in self.melody_floats.items() if pane.isFloating()}
         session['floating_melody_chords']=self.floating_melody_chords
+        session['roll_active_tracks']=(self.roll.active_track,self.harmony_window.roll.active_track)
         session['chord_velocity']=[lane.velocity_visible for lane in (self.chord_lane,self.roll.lane,self.harmony_window.roll.lane)]
         harmony=self.harmony_window.roll;session['harmony_tools']=(self.harmony_window.grid.currentIndex(),self.harmony_window.grid.triplet,self.harmony_window.length.currentIndex(),self.harmony_window.length.triplet,self.harmony_window.dotted.isChecked(),harmony.previous_duration,harmony.previous_note_id);session['harmony_pitch']=harmony.pitch_at(harmony.ruler_height+max(1,harmony.viewport().height()-harmony.ruler_height)/2)
         canvas=self.score_view.canvas;session['score_selection']=(canvas.selection_unit,set(canvas.selected_bars),set(canvas.selected_beats),canvas.selection_anchor,set(canvas.selected_notes))
@@ -1182,6 +1473,13 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         # editor pending deleteLater must not remain the active focus object
         # while the replacement panes are reparented into native windows.
         self.setFocus()
+        drum_tab=self.chord_lane.tabs.currentIndex()
+        drum_editor_visible=bool(self.drum_window and self.drum_window.isVisible())
+        drum_editor_id=self.drum_window.block_id if drum_editor_visible else None
+        drum_geometry=self.drum_window.saveGeometry() if drum_editor_visible else None
+        drum_selection=set(self.drum_lane.selected)
+        drum_anchor,drum_cursor,drum_clipboard=self.drum_lane.anchor,self.drum_lane.cursor,self.drum_lane.clipboard
+        if self.drum_window:self.drum_window.hide();self.drum_window.deleteLater()
         if self.harmony_window:
             dock=(self.harmony_window.isVisible(),self.harmony_window.isFloating(),self.harmony_window.current_id)
             self.harmony_window.hide();self.harmony_window.deleteLater();self.harmony_window=None
@@ -1192,6 +1490,13 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.setMenuWidget(None);self.setMenuBar(QMenuBar(self))
         self.language=language;set_language(language);self.workspace='compose';self.loading=True
         self.build_ui();self.build_menu();self.refresh();self.set_theme(theme)
+        if self.arrangement_visibility.get('drums' if drum_tab else 'chords'):
+            self.notify_arrangement_track('drums' if drum_tab else 'chords')
+        self.drum_lane.selected=drum_selection
+        self.drum_lane.anchor,self.drum_lane.cursor,self.drum_lane.clipboard=drum_anchor,drum_cursor,drum_clipboard
+        if drum_editor_visible:
+            self.open_drum_roll(drum_editor_id)
+            self.drum_window.restoreGeometry(drum_geometry)
         self.score_view.canvas.project,self.score_view.canvas.layout=session['score_snapshot']
         mode,scale,scroll_x,scroll_y=session['score_view'];self.score_view.set_zoom(scale,mode=mode)
         self.restoring_layout=True
@@ -1200,13 +1505,15 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.melody_chords_action.setChecked(session['floating_melody_chords'])
         for lane,value in zip((self.chord_lane,self.roll.lane,self.harmony_window.roll.lane),session['chord_velocity']):lane.set_velocity_visible(value)
         for key,value in session['mutes'].items():self.mute_buttons[key].setChecked(value)
+        for key in session['solos']:self.solo_buttons[key].setChecked(True)
         self.update_audio();self.loop.blockSignals(True);self.loop.setChecked(session['loop']);self.loop.blockSignals(False);self.follow_playhead.setChecked(session['follow'])
         self.dock_height.setCurrentIndex(self.dock_height.findData(session['dock_height']))
         self.tool.setCurrentIndex(self.tool.findData(view['tool']));self.grid.setCurrentIndex(view['grid']);self.grid.set_triplet(view['triplet'])
         self.length.setCurrentIndex(view['length']);self.length.set_triplet(view['length_triplet']);self.dotted.setChecked(view['dotted']);self.roll.previous_duration=view['previous'];self.roll.previous_note_id=view['previous_id']
         self.roll.zoom=view['zoom'];self.roll.set_row_height(view['height']);self.view_controls.height.setCurrentIndex(self.view_controls.height.findData(view['height']))
         self.view_controls.range.setCurrentIndex(1 if view['compact'] else 0)
-        for key,value in view['panels'].items():self.view_controls.panel_actions[key].setChecked(value)
+        for key,value in view['panels'].items():
+            if key not in ('chords','drums'):self.view_controls.panel_actions[key].setChecked(value)
         self.roll.selected_ids=view['selected'];self.roll.selection=view['selection'];self.roll.has_note_clipboard=self.note_clipboard is not None
         self.score_view.canvas.has_note_clipboard=self.note_clipboard is not None
         unit,bars,beats,anchor,notes=session['score_selection'];self.score_selection.setCurrentIndex(self.score_selection.findData(unit));self.score_view.canvas.selected_bars=bars;self.score_view.canvas.selected_beats=beats;self.score_view.canvas.selected_notes=notes;self.score_view.canvas.selection_anchor=anchor
@@ -1251,14 +1558,19 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if workspace=='compose':QTimer.singleShot(0,self,lambda:self.tracks.setSizes(session['track_sizes']))
         self.show_cursor(self.playhead);QTimer.singleShot(0,self,lambda:self.roll.center_pitch(view['pitch']));QTimer.singleShot(0,self,lambda:self.harmony_window.roll.center_pitch(session['harmony_pitch']))
         self.restoring_layout=False;self.update_shared_views();self.update_transport_buttons()
+        for editor,key in zip((self.roll,self.harmony_window.roll),session['roll_active_tracks']):
+            if key and editor.panels[key]:editor.activate_track(key)
         QTimer.singleShot(0,self,lambda:(self.score_view.horizontalScrollBar().setValue(scroll_x),self.score_view.verticalScrollBar().setValue(scroll_y)))
         self.status_message(tr('Smart：空白拖动框选 · Draw：单击写入或删除，拖动编辑 · 右键复制变换'))
         if persist:self.save_preferences()
+        if settings_geometry is not None:
+            QTimer.singleShot(0,self,lambda:self.open_settings(tr('语言 / Language'),settings_geometry))
 
     def set_theme(self,mode,persist=False):
         mode='dark' if mode=='dark' else 'light';apply_theme(mode=='dark');self.theme_actions[mode].setChecked(True)
         from lingfeng.ui.windowing import theme_frame
         for window in (self,self.melody_window,self.harmony_window,self.score_tools,*self.score_floats.values()):theme_frame(window)
+        if self.drum_window and self.drum_window.isVisible():theme_frame(self.drum_window)
         if persist:self.save_preferences()
 
     def change_coloring(self,role,key,value):
@@ -1275,6 +1587,20 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
     def change_note_degrees(self,visible):
         set_note_degrees(visible)
         for roll in self.editing_rolls():roll.refresh()
+        self.save_preferences()
+
+    def change_relative_major(self,enabled):
+        from lingfeng.platform.chord_preferences import set_relative_major
+        set_relative_major(enabled)
+        for roll in self.editing_rolls():roll.refresh()
+        self.harmony_window.select_chord(self.harmony_window.current_id,locate=False,select=False)
+        self.save_preferences()
+
+    def change_drum_display(self,*,label=None,velocity=None,pitch=None):
+        if label is not None:self.drum_note_label=label
+        if velocity is not None:self.drum_velocity_visible=velocity
+        if pitch is not None:self.drum_show_pitch=pitch
+        if self.drum_window is not None:self.drum_window.refresh_display()
         self.save_preferences()
 
     def change_rhythm_recognition(self,enabled):
@@ -1299,7 +1625,12 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         kind='pause' if self.transport.playing else 'play';self.play_button.set_kind(kind)
         buttons=[self.play_button]
         if getattr(self,'workspace_ready',False):
-            for _,_,_,controls in self.view_panes():
+            transports=[controls for _,_,_,controls in self.view_panes()]
+            if self.drum_window:
+                transports.append(self.drum_window.transport_controls)
+                drum=self.drum_window
+                if self.transport.playing and drum.transport.playing:drum.stop_preview()
+            for controls in transports:
                 controls.play.set_kind(kind)
                 buttons.append(controls.play)
                 controls.loop.blockSignals(True);controls.loop.setChecked(self.loop.isChecked());controls.loop.blockSignals(False)
@@ -1379,7 +1710,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.status_message(label)
         return True
 
-    def edit_marker(self,index):self.edit_context([self.project.starts[index:index+2]])
+    def edit_marker(self,index,kind=None):self.edit_context([self.project.starts[index:index+2]],kind)
 
     def insert_measure(self,index):
         parent,origin=self.edit_dialog_origin()
@@ -1405,9 +1736,9 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
     def midi_input_settings(self):
         from lingfeng.audio.midi_input import MidiInputDialog
         self.midi_input.reset();dialog=MidiInputDialog(self.midi_input,self)
-        if dialog.exec()!=QDialog.DialogCode.Accepted:return
-        if dialog.enabled.isChecked() and dialog.device.currentData() is None:
-            QMessageBox.warning(self,tr('MIDI 键盘输入'),tr('请连接 MIDI 键盘并刷新设备列表。'));return
+        self.edit_setting(dialog,lambda:self.apply_midi_input(dialog))
+
+    def apply_midi_input(self,dialog):
         try:
             self.midi_input.configure(dialog.device.currentData(),dialog.device.currentText(),dialog.target.currentData(),dialog.enabled.isChecked())
             if self.midi_input.enabled and self.midi_input.target=='chords':self.open_harmony()
@@ -1418,17 +1749,26 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
     def sound_settings(self):
         self.transport.close();self.stop()
         dialog=SoundSettingsDialog(self.project.audio,self)
-        if dialog.exec()==QDialog.DialogCode.Accepted:self.mutate(tr('已更新三轨音源与音色'),lambda p:setattr(p,'audio',dialog.value()))
+        self.edit_setting(dialog,lambda:self.mutate(tr('已更新轨道音源与音色'),lambda p:setattr(p,'audio',dialog.value())))
 
-    def effective_volumes(self):return {key:0 if button.isChecked() else self.project.volume_for(key) for key,button in self.mute_buttons.items()}
+    def soloed_tracks(self):
+        return {key for key,button in self.solo_buttons.items() if button.isChecked()}
+
+    def effective_volumes(self):
+        solos=self.soloed_tracks()
+        return {key:0 if mute.isChecked() or (solos and key not in solos) else self.project.volume_for(key)
+                for key,mute in self.mute_buttons.items()}
 
     def melody_audio_role(self):return 'instrument' if self.roll.melody_track else 'melody'
 
     def track_name(self,key):
+        if key=='drums':return tr('鼓组')
         return tr('和弦') if key=='chords' else self.project.melody_name(int(key=='instrument'))
 
     def update_audio(self):
         self.transport.configure(self.project.audio);self.transport.set_volumes(self.effective_volumes())
+        if self.drum_window and self.drum_window.transport.synth:
+            self.drum_window.transport.set_volumes(dict(self.project.volumes,drums=self.project.drum_volume))
 
     def change_loop(self,enabled):
         if not enabled:
@@ -1436,9 +1776,30 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             for gesture in (self.timeline.gesture,*(roll.timeline_gesture for roll in self.editing_rolls())):
                 if gesture.state and not gesture.state['upper']:gesture.cancel()
         self.update_transport_buttons()
-        if not self.transport.playing:return
-        start,end=self.loop_bounds()
-        self.transport.set_loop(self.project,self.loop_active(),start,end)
+        self.update_playback_loop()
+
+    def change_repeat_project(self,enabled):
+        self.repeat_project=bool(enabled)
+        self.update_playback_loop()
+        self.save_preferences()
+
+    def playback_bounds(self,tick=None):
+        if self.loop_active():
+            start,end=self.loop_bounds()
+            if tick is None or start<=tick<end:return start,end,True
+        return 0,None,self.repeat_project
+
+    def update_playback_loop(self):
+        if self.transport.playing:
+            # While approaching a selected range from the left, latch it at its end.
+            position=self.transport.position()
+            start,end,repeat=self.playback_bounds()
+            if end is not None and position>=end:start,end,repeat=0,None,self.repeat_project
+            self.transport.set_loop(self.project,repeat,start,end)
+
+    def start_project_playback(self,tick):
+        start,end,repeat=self.playback_bounds(tick)
+        self.transport.play(self.project,tick,end,repeat,volumes=self.effective_volumes(),loop_start=start)
 
     def loop_active(self):return self.loop.isChecked() and self.loop_range is not None
 
@@ -1465,7 +1826,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             loop_start,b=self.loop_bounds()
             a=self.playhead if loop_start<=self.playhead<b else loop_start
             if not loop_start<=self.play_anchor<b:self.play_anchor=a
-            self.transport.play(self.project,a,b,self.loop_active(),volumes=self.effective_volumes(),loop_start=loop_start);self.transport_active=True;self.show_cursor(a);self.update_transport_buttons()
+            self.start_project_playback(a);self.transport_active=True;self.show_cursor(a);self.update_transport_buttons()
         except AudioLoadCancelled:self.status_message(tr('音源加载已取消。'));self.update_transport_buttons()
         except Exception as exc:QMessageBox.warning(self,tr('播放不可用'),tr(str(exc)))
 
@@ -1475,8 +1836,11 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         for r in rolls:
             r.cursor_tick=tick;r.play_tick=tick if self.transport.playing else None;r.anchor_tick=anchor
             r.viewport().update();r.lane.update();r.navigator.update()
+            if r.drum_lane is not None and r.panels['drums']:r.drum_lane.update()
         if getattr(self,'workspace_ready',False):
             for widget in (self.timeline,self.navigator,self.chord_lane):widget.update()
+            if self.drum_window and self.drum_window.isVisible():
+                self.drum_window.arrangement.redraw_cursor()
         if self.workspace=='score':
             self.score_view.canvas.play_tick=tick;self.score_view.canvas.anchor_tick=anchor;self.score_view.canvas.update()
 
@@ -1502,7 +1866,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         loop_start,end=self.loop_bounds()
         start=self.play_anchor if loop_start<=self.play_anchor<end else loop_start
         try:
-            self.transport.play(self.project,start,end,self.loop_active(),volumes=self.effective_volumes(),loop_start=loop_start)
+            self.start_project_playback(start)
             self.transport_active=True;self.playhead=start;self.show_cursor(start);self.update_transport_buttons()
         except Exception as exc:QMessageBox.warning(self,tr('播放不可用'),tr(str(exc)))
     def rewind(self):self.return_to_start()
@@ -1517,10 +1881,8 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         playing=self.transport.playing
         self.playhead=max(0,min(tick,self.project.end-1));self.play_anchor=self.playhead
         if playing:
-            a,b=self.loop_bounds()
-            loop=self.loop_active() and a<=self.playhead<b
             try:
-                self.transport.play(self.project,self.playhead,b if loop else self.project.end,loop,volumes=self.effective_volumes(),loop_start=a)
+                self.start_project_playback(self.playhead)
                 self.transport_active=True;self.update_transport_buttons()
             except Exception as exc:self.stop();self.status_message(str(exc))
         self.show_cursor(self.playhead)
@@ -1539,6 +1901,10 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         return self.save() if result==QMessageBox.StandardButton.Save else result==QMessageBox.StandardButton.Discard
 
     def replace_project(self,p,path=None):
+        if self.drum_window:self.drum_window.hide()
+        self.drum_lane.selected.clear()
+        self.drum_lane.anchor=None
+        self.drum_lane.cursor=0
         self.score_view.canvas.clear_layout()
         if not p.chords:p.fill_chord_gaps()
         p.rescan_instrument_recognition()
@@ -1594,9 +1960,12 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         elif not path.exists():self.status_message(tr('暂无自动保存。编辑后每30秒保存一次恢复副本。'))
 
     def populate_export_menu(self,menu):
-        for label,kind in [('PDF 乐谱…','pdf'),('MIDI…','midi'),('MP3…','mp3'),('MusicXML…','musicxml')]:
+        for label,kind in [('PDF 乐谱…','pdf'),('MusicXML…','musicxml')]:
             menu.addAction(tr(label),lambda checked=False,k=kind:self.open_export(k))
         menu.addAction(tr('ABC…'),self.export_abc)
+        menu.addSeparator()
+        menu.addAction(tr('MIDI…'),lambda:self.open_export('midi'))
+        menu.addAction(tr('MP3…'),lambda:self.open_export('mp3'))
         menu.addAction(tr('DAW 迁移包…'),self.save_daw_bundle)
 
     def export_abc(self):
@@ -1623,7 +1992,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
     def save_daw_bundle(self):
         from lingfeng.ui.track_picker import TrackPicker
         dialog=QDialog(self);dialog.setWindowTitle(tr('导出 DAW 迁移包'))
-        layout=QVBoxLayout(dialog);picker=TrackPicker(self.project,parent=dialog);layout.addWidget(picker)
+        layout=QVBoxLayout(dialog);picker=TrackPicker(self.project,parent=dialog,drums=True);layout.addWidget(picker)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         layout.addWidget(buttons);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject)
         picker.changed.connect(lambda:buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(bool(picker.roles())))
@@ -1636,61 +2005,96 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
     def help(self):
         HelpDialog(self).exec()
 
+    def open_settings(self,category=None,geometry=None):
+        from lingfeng.ui.settings_dialog import SettingsDialog
+        if self.settings_dialog is None:
+            dialog=SettingsDialog(self,self.settings_menu,category=category)
+            self.settings_dialog=dialog
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.finished.connect(lambda _:setattr(self,'settings_dialog',None))
+            if geometry is not None:dialog.restoreGeometry(geometry)
+            dialog.open()
+        else:
+            if category:self.settings_dialog.select_category(category)
+            self.settings_dialog.raise_()
+            self.settings_dialog.activateWindow()
+
+    def edit_setting(self,dialog,apply):
+        if self.settings_dialog is not None:
+            self.settings_dialog.edit(dialog,apply)
+        elif dialog.exec()==QDialog.DialogCode.Accepted:
+            apply()
+
     def chord_preferences(self):
         from lingfeng.ui.chord_settings_dialog import ChordSettingsDialog
         from lingfeng.platform.chord_preferences import set_preferences, settings_dict
         dialog=ChordSettingsDialog(self)
-        if dialog.exec()==QDialog.DialogCode.Accepted:
+        def apply():
             set_preferences({**settings_dict(),**dialog.value()});self.save_preferences()
+        self.edit_setting(dialog,apply)
 
     def chord_degree_shortcuts(self):
         from lingfeng.ui.chord_settings_dialog import ChordDegreeShortcutsDialog
         from lingfeng.platform.chord_preferences import set_degree_chord_sizes
         dialog=ChordDegreeShortcutsDialog(self)
-        if dialog.exec()==QDialog.DialogCode.Accepted:
+        def apply():
             set_degree_chord_sizes(dialog.value());self.save_preferences()
+        self.edit_setting(dialog,apply)
 
     def context_menu_preferences(self):
         from lingfeng.ui.context_menu_settings_dialog import ContextMenuSettingsDialog
         from lingfeng.platform.context_menu_preferences import set_preferences
         dialog=ContextMenuSettingsDialog(self)
-        if dialog.exec()==QDialog.DialogCode.Accepted:
+        def apply():
             set_preferences(dialog.value());self.save_preferences()
+        self.edit_setting(dialog,apply)
 
     def velocity_preferences(self):
         from lingfeng.audio.velocity import options, set_options
         from lingfeng.platform.chord_preferences import set_preferences, settings_dict
         from lingfeng.ui.velocity_dialog import DynamicsSettingsDialog
         dialog=DynamicsSettingsDialog(options(),self.project.audio['chords'],self)
-        if dialog.exec()==QDialog.DialogCode.Accepted:
+        def apply():
             values=dialog.value()
             set_preferences({**settings_dict(),**values});set_options(values['chord_velocity_options']);self.save_preferences()
+        self.edit_setting(dialog,apply)
+
+    def chord_library(self,kind):
+        from lingfeng.ui.chord_library import ChordLibraryDialog
+        ChordLibraryDialog(self,kind).exec()
+
+    def drum_pattern_library(self):
+        from lingfeng.ui.drum_pattern_manager import DrumPatternManager
+        DrumPatternManager(self).exec()
 
     def progression_settings(self,query='',source=None,ids=None):
         from lingfeng.ui.progression_dialogs import ProgressionManagerDialog
+        from lingfeng.platform.chord_preferences import display_context
         parent=source.window() if source is not None else self
         from lingfeng.music.progressions import selection_root_query
         tick=min((c.start for c in self.project.chords if c.id in (ids or set())),default=self.playhead)
-        context=self.project.context_at(tick)
+        context=display_context(self.project.context_at(tick))
         factory=(lambda t:selection_root_query(self.project,ids,t)) if ids else None
         dialog=ProgressionManagerDialog(self.progression_presets,parent,query=query,tonic=context.tonic,mode=context.mode,query_factory=factory)
-        if dialog.exec()==QDialog.DialogCode.Accepted:self.progression_presets=dialog.value();self.save_preferences()
+        def apply():
+            self.progression_presets=dialog.value();self.save_preferences()
+        self.edit_setting(dialog,apply)
         if source is not None:self.restore_dialog_origin(parent,source)
 
     def preview_progressions(self):
         from lingfeng.ui.section_progression_dialog import SectionProgressionDialog
         dialog=SectionProgressionDialog(self.project,self.capture_progression,self)
         if dialog.exec()==QDialog.DialogCode.Accepted and dialog.jump_bar is not None:
-            self.jump_to_project_bar(dialog.jump_bar)
+            self.jump_to_project_bar(dialog.jump_bar,dialog.jump_offset)
 
-    def jump_to_project_bar(self,bar):
+    def jump_to_project_bar(self,bar,offset=0):
         if self.workspace=='score':
             canvas=self.score_view.canvas
             if canvas.layout is None or canvas.project.starts!=self.project.starts:canvas.rebuild(self.project)
-            self.seek(self.project.starts[bar])
+            self.seek(self.project.starts[bar]+offset)
             self.score_view.locate_bar(bar)
         else:
-            self.docked_roll().jump_to_measure(bar)
+            self.docked_roll().jump_to_measure(bar,offset)
 
     def search_progressions(self,ids,source=None):
         from lingfeng.music.progressions import selection_root_query
@@ -1706,11 +2110,11 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             ids=[]
             if self.mutate(tr('已应用和弦进行'),lambda p:ids.extend(apply(p,cid,**dialog.value())),source=source):self.chord_selection(set(ids),source)
 
-    def capture_progression(self,ids,*,parent=None,context_tick=None):
+    def capture_progression(self,ids,*,parent=None,context_tick=None,bounds=None):
         from lingfeng.music.progressions import presets
         from lingfeng.ui.progression_dialogs import CaptureProgressionDialog
         if parent is None:parent,_=self.edit_dialog_origin()
-        try:dialog=CaptureProgressionDialog(self.project,ids,parent,context_tick=context_tick)
+        try:dialog=CaptureProgressionDialog(self.project,ids,parent,context_tick=context_tick,bounds=bounds)
         except ValueError as exc:self.status_message(str(exc));return False
         if dialog.exec()==QDialog.DialogCode.Accepted:
             self.progression_presets=presets([*presets(self.progression_presets),dialog.value()])
@@ -1760,6 +2164,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if self.maybe_save():
             self.midi_input.close()
             self.transport.close()
+            if self.drum_window:self.drum_window.hide()
             for pane in (self.melody_window,self.harmony_window,self.score_tools,*self.score_floats.values(),*self.melody_floats.values()):pane.hide()
             event.accept()
         else:event.ignore()

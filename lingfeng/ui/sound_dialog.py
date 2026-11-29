@@ -3,8 +3,9 @@ from pathlib import Path
 import threading
 from PySide6.QtCore import QThread,QTimer,QUrl,Qt,Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QDialog,QFormLayout,QComboBox,QLabel,QPushButton,QDialogButtonBox,QPlainTextEdit,QFileDialog,QMessageBox,QHBoxLayout,QTabWidget,QWidget,QDoubleSpinBox
-from lingfeng.audio.events import AUDITION_CHANNELS, MAX_SOURCE_GAIN_DB, MIN_SOURCE_GAIN_DB, TRACK_ROLES, complete_track_values, source_gain_db
+from PySide6.QtWidgets import QDialog,QFormLayout,QComboBox,QLabel,QPushButton,QDialogButtonBox,QPlainTextEdit,QFileDialog,QMessageBox,QHBoxLayout,QWidget,QDoubleSpinBox
+from lingfeng.ui.workspace_tabs import WorkspaceTabs
+from lingfeng.audio.events import AUDITION_CHANNELS, DRUM_DEVICE, MAX_SOURCE_GAIN_DB, MIN_SOURCE_GAIN_DB, TRACK_ROLES, complete_track_values, source_gain_db
 from lingfeng.music.model import MELODY_NAMES
 from lingfeng.platform.i18n import tr
 import lingfeng.audio.soundbanks as banks
@@ -26,6 +27,7 @@ class TrackCalibrationWorker(QThread):
 class SoundSettingsDialog(QDialog):
     def __init__(self,settings,parent=None):
         super().__init__(parent);self.setWindowTitle(tr('音源与音色'));self.setMinimumWidth(540)
+        self.transport=getattr(parent,'transport',None)
         self.fields={};self.gain_fields={};self.preview_buttons={};self.preview_router=None;self.settings=complete_track_values(settings)
         self.calibration_worker=None;self.calibration_close_result=None
         self.preview_timer=QTimer(self);self.preview_timer.setSingleShot(True);self.preview_timer.timeout.connect(self.stop_preview)
@@ -40,16 +42,16 @@ class SoundSettingsDialog(QDialog):
         self.directories.setPlaceholderText(tr('额外扫描目录，每行一个；可填音源包文件夹或其上级目录。'))
         self.directories.setPlainText('\n'.join(p for p in banks.registry()['roots'] if Path(p)!=banks.default_root()))
         form.addRow(tr('额外目录'),self.directories)
-        self.track_tabs=QTabWidget();form.addRow(self.track_tabs)
+        self.track_tabs=WorkspaceTabs();form.addRow(self.track_tabs)
         self.track_tabs.currentChanged.connect(self.stop_preview)
         project=getattr(parent,'project',None)
         melody_labels=[project.melody_name(track) if project else tr(name) for track,name in enumerate(MELODY_NAMES)]
-        for key,label in (('melody',melody_labels[0]),('instrument',melody_labels[1]),('chords',tr('和弦轨'))):
+        for key,label in (('melody',melody_labels[0]),('instrument',melody_labels[1]),('chords',tr('和弦轨')),('drums',tr('节奏'))):
             page=QWidget();track_form=QFormLayout(page)
             device=QComboBox();program=QComboBox();self.fields[key]=(device,program)
             device.currentIndexChanged.connect(lambda index,k=key:self.populate(k));device.currentIndexChanged.connect(self.stop_preview)
             program.currentIndexChanged.connect(self.stop_preview)
-            track_form.addRow(tr('音源'),device);track_form.addRow(tr('音色'),program)
+            track_form.addRow(tr('音源'),device);track_form.addRow(tr('鼓组音色') if key=='drums' else tr('音色'),program)
             program.currentIndexChanged.connect(self.update_enabled)
             gain=QDoubleSpinBox();self.gain_fields[key]=gain
             gain.setDecimals(1);gain.setRange(MIN_SOURCE_GAIN_DB,MAX_SOURCE_GAIN_DB);gain.setSingleStep(.5);gain.setSuffix(' dB')
@@ -57,6 +59,9 @@ class SoundSettingsDialog(QDialog):
             gain.setToolTip(tr('调节合成音源的输出电平，独立于轨道音量（CC7）。适用于播放、试听和离线 MP3 导出。'))
             gain.valueChanged.connect(self.stop_preview);track_form.addRow(tr('音源增益'),gain)
             preview=QPushButton(tr('试听音色'));preview.clicked.connect(lambda checked=False,k=key:self.preview(k));track_form.addRow(preview);self.preview_buttons[key]=preview
+            if key=='drums':
+                info=QLabel(tr('所有鼓件共用一套鼓组音色。MIDI 通道 10 的音符编号决定鼓件。'))
+                info.setWordWrap(True);track_form.addRow(info)
             self.track_tabs.addTab(page,label)
         self.calibration_button=QPushButton(tr('自动校准三轨响度'))
         self.calibration_button.setToolTip(tr('以相同轨道音量比较至少两轨合成音源，只提高较轻的轨道。结果填入音源增益，可继续修改。'))
@@ -73,18 +78,25 @@ class SoundSettingsDialog(QDialog):
     def reload(self,settings):
         from lingfeng.audio.routing import midi_devices
         devices=midi_devices();packs=banks.installed_packs();missing=[]
+        self.rhythm_sources=banks.percussion_sources(packs)
         for key,(device,program) in self.fields.items():
-            spec=settings[key];wanted=spec['device']
+            spec=settings.get(key,dict(device=DRUM_DEVICE,program=0));wanted=spec['device']
             if wanted in ('samples','builtin'):wanted=banks.DEFAULT_DEVICE
             device.blockSignals(True);device.clear()
-            for item in packs:device.addItem(banks.pack_label(item),'synth:'+item['id'])
-            if devices:device.addItem(tr('Windows 默认兼容音源'),'default')
-            for _,name in devices:device.addItem(name,name)
+            if key=='drums':
+                for ident,item in self.rhythm_sources.items():device.addItem(banks.pack_label(item),ident)
+                if not self.rhythm_sources:device.addItem(tr('本机没有可用的 GM 鼓组音源。'),None)
+            else:
+                for item in packs:
+                    if any(p.get('bank')!=128 for p in item['presets']) or wanted=='synth:'+item['id']:
+                        device.addItem(banks.pack_label(item),'synth:'+item['id'])
+                if devices:device.addItem(tr('Windows 默认兼容音源'),'default')
+                for _,name in devices:device.addItem(name,name)
             index=device.findData(wanted)
-            if index<0:missing.append(str(wanted))
+            if index<0 and (key!='drums' or self.rhythm_sources):missing.append(str(wanted))
             device.setCurrentIndex(max(0,index));device.blockSignals(False);self.populate(key,spec['program'])
             self.gain_fields[key].setValue(source_gain_db(spec) if index>=0 and banks.is_synth_source(wanted) else 0)
-            if program.findData(spec['program'])<0:missing.append(str(wanted)+' / '+str(spec['program']+1))
+            if program.findData(spec['program'])<0 and (key!='drums' or self.rhythm_sources):missing.append(str(wanted)+' / '+str(spec['program']+1))
         lines=[tr('已缓存 {0} 个合成音源包、{1} 个预设。',len(packs),sum(len(p['presets']) for p in packs))]
         if missing:lines.append(tr('以下音源或音色不可用：{0}。确认后使用当前所选项。','、'.join(missing)))
         errors=banks.registry().get('errors',[])
@@ -97,7 +109,7 @@ class SoundSettingsDialog(QDialog):
         gain.setEnabled(is_synth)
         if is_synth:
             from lingfeng.platform.i18n import LANGUAGE
-            p=banks.pack(selected)
+            p=self.rhythm_sources[selected] if key=='drums' else banks.pack(selected)
             for item in p['presets']:
                 number=item['program'];name=item['name_en' if LANGUAGE=='en' else 'name']
                 combo.addItem(f'{number+1:02} · '+name,number)
@@ -113,8 +125,8 @@ class SoundSettingsDialog(QDialog):
         worker=self.calibration_worker
         for key,button in self.preview_buttons.items():button.setEnabled(self.fields[key][1].currentData() is not None)
         if hasattr(self,'buttons'):
-            self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(worker is None and all(p.currentData() is not None for d,p in self.fields.values()))
-            can_calibrate=sum(banks.is_synth_source(d.currentData()) and p.currentData() is not None for d,p in self.fields.values())>=2
+            self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(worker is None and all(p.currentData() is not None for key,(d,p) in self.fields.items() if key!='drums' or self.rhythm_sources))
+            can_calibrate=sum(banks.is_synth_source(d.currentData()) and p.currentData() is not None for key,(d,p) in self.fields.items() if key in TRACK_ROLES)>=2
             self.calibration_button.setEnabled(not worker.cancel.is_set() if worker else can_calibrate)
 
     def start_calibration(self):
@@ -171,20 +183,20 @@ class SoundSettingsDialog(QDialog):
     def scan(self):
         self.stop_preview();settings=self.value()
         # Keep preferences if a previous scan found no devices.
-        settings={k:v if v['program'] is not None else self.settings[k] for k,v in settings.items()}
+        settings={k:v if v['program'] is not None else self.settings[k] for k,v in settings.items() if v['program'] is not None or k in self.settings}
         try:
-            transport=getattr(self.parent(),'transport',None)
-            if transport:transport.close()
+            if self.transport:self.transport.close()
             banks.rescan([p.strip() for p in self.directories.toPlainText().splitlines() if p.strip()])
             self.reload(settings)
         except (OSError,ValueError) as exc:QMessageBox.warning(self,tr('音源扫描失败'),str(exc))
 
     def open_library(self):
         from lingfeng.ui.sound_library import SoundLibraryDialog
+        from lingfeng.ui.settings_dialog import edit_subpage
         self.stop_preview()
-        transport=getattr(self.parent(),'transport',None)
-        if transport:transport.close()
-        dialog=SoundLibraryDialog(self);dialog.installed.connect(lambda path:self.scan());dialog.exec()
+        if self.transport:self.transport.close()
+        dialog=SoundLibraryDialog(self);dialog.installed.connect(lambda path:self.scan())
+        edit_subpage(self,dialog)
 
     def value(self):
         settings={}
@@ -192,7 +204,10 @@ class SoundSettingsDialog(QDialog):
             selected=device.currentData();control=self.gain_fields[key];control.interpretText();gain=control.value()
             spec=dict(device=selected,program=program.currentData())
             if gain and banks.is_synth_source(selected):spec['gain_db']=gain
-            settings[key]=spec
+            if key=='drums' and spec['program'] is None:
+                if key in self.settings:settings[key]=dict(self.settings[key])
+            elif key!='drums' or spec!=dict(device=DRUM_DEVICE,program=0):
+                settings[key]=spec
         return settings
 
     def accept(self):
@@ -213,16 +228,24 @@ class SoundSettingsDialog(QDialog):
         try:
             # WinMM GS allows one owner. Stopped playback can still hold its
             # handle; give the modal audition exclusive use until it closes.
-            transport=getattr(self.parent(),'transport',None)
-            if transport:transport.close()
-            spec=self.value()[key];settings={role:dict(spec) for role in TRACK_ROLES}
+            if self.transport:self.transport.close()
+            spec=self.value().get(key,dict(device=DRUM_DEVICE,program=0))
+            settings={key:dict(spec)} if key=='drums' else {role:dict(spec) for role in TRACK_ROLES}
             synth=banks.is_synth_source(spec['device'])
             if synth and banks.pack(spec['device']).get('engine') in ('sfz','sf2'):
                 self.preview_router=AudioLoadingDialog.open_router(settings,self)
             else:self.preview_router=MidiRouter(settings)
             if synth:self.preview_router.send(0xb0|AUDITION_CHANNELS[key],7,CALIBRATION_VOLUME)
-            for pitch in ((36,40,43) if spec['program'] in (32,33,43) else (60,64,67)):
-                self.preview_router.send(0x90|AUDITION_CHANNELS[key],pitch,75)
+            if key=='drums':
+                router=self.preview_router;channel=AUDITION_CHANNELS[key]
+                def hit(pitch):
+                    if self.preview_router is router:router.send(0x90|channel,pitch,90)
+                hit(36)
+                QTimer.singleShot(180,self,lambda:hit(42))
+                QTimer.singleShot(360,self,lambda:hit(38))
+            else:
+                for pitch in ((36,40,43) if spec['program'] in (32,33,43) else (60,64,67)):
+                    self.preview_router.send(0x90|AUDITION_CHANNELS[key],pitch,75)
             self.preview_timer.start(700)
         except AudioLoadCancelled:self.stop_preview()
         except Exception as exc:self.stop_preview();QMessageBox.warning(self,tr('音源与音色'),str(exc))

@@ -6,6 +6,12 @@ Lingfeng's original code is MIT. Dependencies, synth packs and runtimes retain t
 
 ## 组件与许可 / Components and licenses
 
+0.67 的乐谱导入器按 Tsumugi-Chords 的公开词表识别 62 种和弦性质的常用符号和 Harte 写法，按 SheetSage2-Refined 的词表读取 108 个调性标签。两份词表用于乐谱交换。相关定义见 [Tsumugi-Chords 音程与符号](https://github.com/anime-song/Tsumugi-Chords/blob/main/tsumugi_chords/theory.py) 和 [SheetSage2-Refined 调式与音程](https://github.com/anime-song/SheetSage2-Refined/blob/main/sheetsage2_refined/theory.py#L141-L168)。
+
+节奏预设中的 Rhythm Dictionary 条目根据该站的公开节奏谱整理，保留鼓件、伴奏击打时值和来源链接。应用不包含该站的音频、旋律或和声配音。[Rhythm Dictionary](https://rhythmdictionary.com/)
+
+Rhythm Dictionary presets are derived from the site's public groove charts. They retain percussion hits, accompaniment timing and a link to each source chart. The application does not include the site's audio, melodies or chord voicings. [Rhythm Dictionary](https://rhythmdictionary.com/)
+
 | 组件 / Component | 版本 / Version | 条款及来源 / Terms and source |
 | --- | --- | --- |
 | CPython | 3.13.9 | PSF 及历史许可；`licenses/PYTHON.txt`；[源码](https://www.python.org/downloads/source/) |

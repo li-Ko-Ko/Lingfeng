@@ -5,10 +5,11 @@ import math
 import time
 from fractions import Fraction
 from bisect import bisect_left, bisect_right
-from PySide6.QtCore import Qt, QRectF, QPointF, QPoint, Signal, QTimer, QEvent
-from PySide6.QtGui import QPainter, QPen, QColor, QFont, QFontMetrics, QKeySequence,QPainterPath,QAction,QActionGroup,QWheelEvent
+from PySide6.QtCore import Qt, QRectF, QPointF, QPoint, QLineF, Signal, QTimer, QEvent
+from PySide6.QtGui import QPainter, QPen, QColor, QFont, QFontMetrics, QKeySequence,QPainterPath,QAction,QActionGroup,QWheelEvent,QPixmap
 from PySide6.QtWidgets import QAbstractScrollArea, QWidget, QMenu, QApplication,QFrame,QInputDialog,QSplitter,QScrollBar
 from lingfeng.ui.theme import color as paint_color, roll_color, label_color, colored_category
+from lingfeng.platform.chord_preferences import display_context
 import lingfeng.ui.theme as theme
 from lingfeng.ui.painting import cached_layer, roll_view_key, time_view_key
 from lingfeng.music.model import PPQ, MODES, COLORS, BACKGROUND_COLORS, NOTE_COLORS, Note, PATTERNS, degree_text, spelling, pitch_name, merge_ranges
@@ -17,6 +18,8 @@ from lingfeng.music.chord_operations import roman_label, chord_details, contextu
 from lingfeng.music.rhythm import label as rhythm_label, analyze as analyze_rhythm
 from lingfeng.platform.rhythm_preferences import enabled as rhythm_recognition_enabled
 from lingfeng.ui.timeline import TimelineGesture, RULER_TIME_H
+from lingfeng.ui.block_click import BlockClickAudition
+from lingfeng.ui.rhythm_guides import paint_rhythm_guides
 from lingfeng.ui.keybindings import menu_shortcut
 from lingfeng.ui.navigation import watch_scrollbar
 
@@ -30,6 +33,7 @@ CHORD_TITLE_HEIGHT = 23
 CHORD_SUBTITLE_HEIGHT = 18
 NAVIGATOR_MIN_HEIGHT = 28
 NAVIGATOR_MAX_HEIGHT = 180
+NAVIGATOR_DEFAULT_COLORS = {'vocal':'#438F7E', 'instrument':'#8565A9', 'chords':'#426BAA'}
 WHEEL_SCROLL_DEFAULT = 2.0
 WHEEL_SCROLL_MIN = 0.5
 WHEEL_SCROLL_MAX = 8.0
@@ -129,8 +133,8 @@ class ChordLane(QWidget):
         self.drag_ids=set();self.drop_tick=None;self.preview_delta=0;self.marquee_anchor=None
         self.edge_timer=QTimer(self);self.edge_timer.setInterval(30);self.edge_timer.timeout.connect(self.scroll_drag_edge)
         self.hold_timer=QTimer(self);self.hold_timer.setSingleShot(True);self.hold_timer.setInterval(280);self.hold_timer.timeout.connect(self.begin_resize)
-        self.audition_timer=QTimer(self);self.audition_timer.setSingleShot(True);self.audition_timer.setInterval(320);self.audition_timer.timeout.connect(lambda:self.editor.chordAuditionHeld.emit(self.audition_id) if self.audition_id else None)
-        self.last_pos=None;self.press_time=0;self.marquee=None;self.press_pos=None;self.selection_before=set();self.toggle_off=False;self.audition_id=''
+        self.click_audition=BlockClickAudition(self,self.audition_click)
+        self.last_pos=None;self.press_time=0;self.marquee=None;self.press_pos=None;self.selection_before=set();self.toggle_off=False
         self.highlight_ids=set();self.highlight_hover=''
         self.pan_state=None;self.right_press=False;self.context_handled=0
         self.aux_ruler_scale=1;self.paint_offset=None
@@ -380,7 +384,7 @@ class ChordLane(QWidget):
             p.drawText(badge,Qt.AlignmentFlag.AlignCenter,p.fontMetrics().elidedText(tr('手动标记'),Qt.TextElideMode.ElideRight,int(badge.width())))
             title.setRight(badge.left()-4)
             p.setFont(chord_title_font());p.setPen(paint_color('#275D54'))
-        p.drawText(title,Qt.AlignmentFlag.AlignVCenter,p.fontMetrics().elidedText(roman_label(project,info),Qt.TextElideMode.ElideRight,max(0,int(title.width()))))
+        p.drawText(title,Qt.AlignmentFlag.AlignVCenter,p.fontMetrics().elidedText(roman_label(project,info,roll=True),Qt.TextElideMode.ElideRight,max(0,int(title.width()))))
         if details:
             p.setFont(QFont('Microsoft YaHei',8));p.setPen(paint_color('#65827D'))
             subtitle=QRectF(title.left(),title.bottom()+1,visible.right()-5-title.left(),CHORD_SUBTITLE_HEIGHT)
@@ -428,9 +432,18 @@ class ChordLane(QWidget):
     def wheelEvent(self,event):
         self.editor.time_wheel(event,event.position().x()-self.offset())
 
+    def audition_click(self,cid,held):
+        if cid in self.editor.selected_chords:
+            self.editor.chordAudition.emit(cid)
+            if held:self.editor.chordAuditionHeld.emit(cid)
+            self.editor.chordAuditionReleased.emit()
+
     def mousePressEvent(self,event):
+        self.click_audition.cancel()
         if event.button()==Qt.MouseButton.MiddleButton:
             self.pan_state=(QPointF(event.position()),self.editor.horizontalScrollBar().value());self.setCursor(Qt.CursorShape.ClosedHandCursor);return
+        if self is self.editor.lane and event.button() in (Qt.MouseButton.LeftButton,Qt.MouseButton.RightButton):
+            self.editor.activate_track('chords')
         if event.button()==Qt.MouseButton.RightButton and event.position().x()>=KEY_W:
             self.setFocus();self.right_press=True;self.gesture_moved=False;self.press_pos=QPointF(event.position());self.last_pos=QPointF(event.position())
             self.editor.edit_target='chords';self.editor.elementSelection.emit('chords')
@@ -440,10 +453,12 @@ class ChordLane(QWidget):
         self.setFocus();self.editor.edit_target='chords';self.editor.elementSelection.emit('chords')
         self.press_pos=QPointF(event.position());self.selection_before=set(self.editor.selected_chords)
         hit=self.chord_hit(event.position())
-        self.toggle_off=False;self.audition_id=''
+        self.toggle_off=False
         if hit:
             r,c=hit;e=self.editor
-            self.audition_id=c.id;e.chordAudition.emit(c.id);self.audition_timer.start()
+            edge=min(8,r.width()/3)
+            mode='left' if event.position().x()<r.left()+edge else 'end' if event.position().x()>r.right()-edge else 'move'
+            if mode=='move':self.click_audition.press(c.id,event.position())
             if event.modifiers()&Qt.KeyboardModifier.ShiftModifier and e.chord_anchor:
                 ordered=sorted(e.project.chords,key=lambda x:x.start);indices={c.id:i for i,c in enumerate(ordered)}
                 if e.chord_anchor in indices:
@@ -460,7 +475,6 @@ class ChordLane(QWidget):
             e.selected_chords=ids;e.selected_chord=c.id if c.id in ids else '';self.selection_event(ids);e.chordSelected.emit(e.selected_chord)
             if control:self.update();return
             self.press_time=time.monotonic()
-            mode='left' if event.position().x()<r.left()+8 else 'end' if event.position().x()>r.right()-8 else 'move'
             self.last_pos=QPointF(event.position());self.drag=(mode,copy.deepcopy(c),self.tick_at(event.position().x()))
             self.drag_ids=set(ids);self.drop_tick=None;self.preview_delta=0
             self.drag_originals=copy.deepcopy([chord for chord in e.project.chords if chord.id in ids])
@@ -491,6 +505,7 @@ class ChordLane(QWidget):
                 self.gesture_moved=True;self.move_to(self.last_pos)
 
     def mouseMoveEvent(self,event):
+        self.click_audition.move(event.position())
         if self.pan_state:
             pos,scroll=self.pan_state;self.editor.pan_to(round(scroll+pos.x()-event.position().x()));return
         self.last_pos=QPointF(event.position())
@@ -512,12 +527,13 @@ class ChordLane(QWidget):
             tooltip_key=(id(self.editor.project),self.editor.music_revision,cid,compact)
             if tooltip_key!=getattr(self,'tooltip_key',None):
                 self.tooltip_key=tooltip_key
-                self.setToolTip(chord_details(self.editor.project,hit[1],compact=compact) if hit else '')
-            self.setCursor(Qt.CursorShape.SizeHorCursor if hit and min(event.position().x()-hit[0].left(),hit[0].right()-event.position().x())<8 else Qt.CursorShape.OpenHandCursor if hit else Qt.CursorShape.ArrowCursor)
+                self.setToolTip(chord_details(self.editor.project,hit[1],compact=compact,roll=True) if hit else '')
+            self.setCursor(Qt.CursorShape.SizeHorCursor if hit and min(event.position().x()-hit[0].left(),hit[0].right()-event.position().x())<min(8,hit[0].width()/3) else Qt.CursorShape.OpenHandCursor if hit else Qt.CursorShape.ArrowCursor)
             return
         mode=self.drag[1][0] if self.drag[0]=='pending' else self.drag[0]
         distance=abs(event.position().x()-self.press_pos.x()) if self.press_pos is not None and mode in ('left','end') else (event.position()-self.press_pos).manhattanLength() if self.press_pos is not None else 0
-        if self.press_pos is None or distance>QApplication.startDragDistance():
+        resizing=self.gesture_moved and mode in ('left','end')
+        if resizing or self.press_pos is None or distance>QApplication.startDragDistance():
             self.gesture_moved=True
             self.toggle_off=False;self.move_to(event.position())
             if not self.edge_timer.isActive():self.edge_timer.start()
@@ -536,10 +552,17 @@ class ChordLane(QWidget):
             valid=not 0<=raw<e.project.end or signature(e.project,raw)==signature(e.project,old.start)
             self.setCursor(Qt.CursorShape.ClosedHandCursor if valid else Qt.CursorShape.ForbiddenCursor)
         else:
-            start=max(0,min(old.end-e.grid,e.snap_time(self.tick_at(pos.x())))) if mode=='left' else old.start
-            end=min(e.project.end,max(old.start+e.grid,e.snap_time(self.tick_at(pos.x())))) if mode=='end' else old.end
+            edge=old.start if mode=='left' else old.end
+            target=edge+self.tick_at(pos.x())-tick
+            snapped=e.snap_time(target)
+            start=max(0,min(old.end-e.grid,snapped)) if mode=='left' else old.start
+            end=min(e.project.end,max(old.start+e.grid,snapped)) if mode=='end' else old.end
             from lingfeng.music.meter import resize_bounds
-            c.start,end=resize_bounds(e.project,old,start,end);c.duration=end-c.start
+            start,end=resize_bounds(e.project,old,start,end)
+            # An imported edge can lie between grid lines. Keep it as a snap target.
+            candidate=start if mode=='left' else end
+            if abs(target-candidate)<abs(target-edge):
+                c.start=start;c.duration=end-start
         self.preview=c;self.previews={c.id:c}
         if mode=='move':
             self.previews={}
@@ -569,12 +592,11 @@ class ChordLane(QWidget):
             self.context_handled=time.monotonic();self.active_menu=self.context_menu(event.position().toPoint(),preserve=moved);self.active_menu.popup(event.globalPosition().toPoint());return
         if event.button()!=Qt.MouseButton.LeftButton:return
         self.edge_timer.stop()
-        self.audition_timer.stop()
-        if self.audition_id:self.editor.chordAuditionReleased.emit()
-        self.audition_id=''
         if self.drag and self.drag[0]=='pending' and time.monotonic()-self.press_time>=self.hold_timer.interval()/1000:
             self.last_pos=QPointF(event.position());self.begin_resize()
         self.hold_timer.stop()
+        if self.drag and self.drag[0] in ('left','end') and self.gesture_moved:
+            self.move_to(event.position())
         if self.preview and self.drag:
             c=self.preview;old=self.drag[1]
             if self.drag[0]=='move' and self.preview_delta:
@@ -587,9 +609,12 @@ class ChordLane(QWidget):
             cid=self.collapse_click;self.editor.selected_chords={cid};self.editor.selected_chord=cid;self.selection_event({cid});self.editor.chordSelected.emit(cid)
         elif self.toggle_off and not self.gesture_moved:
             self.editor.selected_chord='';self.editor.selected_chords=set();self.selection_event(set());self.editor.chordSelected.emit('')
+        self.click_audition.release(event.position(),self.editor.selected_chords)
         self.drag=None;self.preview=None;self.previews={};self.drag_originals=[];self.collapse_click=None;self.marquee=None;self.marquee_anchor=None;self.press_pos=None;self.toggle_off=False;self.unsetCursor();self.editor.refresh();self.update()
 
     def mouseDoubleClickEvent(self,event):
+        self.click_audition.cancel()
+        if event.button()!=Qt.MouseButton.LeftButton:return
         self.hold_timer.stop()
         self.drag=None;self.preview=None;self.previews={};self.drag_originals=[];self.collapse_click=None
         if event.position().x()<KEY_W:return
@@ -598,6 +623,7 @@ class ChordLane(QWidget):
         if chord:self.editor.chordRequested.emit(chord.id,tick)
 
     def context_menu(self,pos,preserve=False):
+        self.click_audition.cancel()
         from lingfeng.music.model import SHARP, QUALITIES
         from lingfeng.music.chord_operations import can_merge_chords, can_move_diatonic, can_apply_pattern, quality_items
         e=self.editor;raw_tick=self.tick_at(pos.x());tick=max(0,min(e.project.end-1,e.snap_time(raw_tick)))
@@ -630,8 +656,10 @@ class ChordLane(QWidget):
         action('合并相邻和弦',lambda:e.chordCommand.emit('merge',ids),can_merge_chords(selected,e.project),key='merge')
         menu.addSeparator()
         action('从此和弦开始应用和弦进行…',lambda:e.chordCommand.emit('progression',selected[0].id),single)
+        action('管理和弦',lambda:e.chordCommand.emit('catalog_chords',ids),single)
+        action('管理和弦节奏型',lambda:e.chordCommand.emit('catalog_rhythms',ids),single)
         named=bool(selected) and all(c.display_symbol is not None and (c.notes!=[] or c.instrument_analysis is not None) for c in selected)
-        action('按顺序保存为和弦进行…',lambda:e.chordCommand.emit('capture_progression',ids),named)
+        action('按顺序保存为和弦进行…',lambda:e.chordCommand.emit('capture_progression',ids),any(not c.empty for c in selected))
         action('检索和弦进行…',lambda:e.chordCommand.emit('search_progressions',ids),named)
         menu.addSeparator();moves=menu.addMenu(tr('和弦移动'));menu.move_menu=moves
         from lingfeng.music.chord_operations import can_move_horizontal
@@ -690,7 +718,7 @@ class ChordLane(QWidget):
         velocities={n.velocity for c in selected for n in c.render_notes()}|{c.velocity for c in selected}
         populate_velocity_menu(velocity,'harmony',lambda value:e.chordCommand.emit('velocity:'+str(value),ids),default_first=False,current=velocities)
         roots=menu.addMenu(tr('和弦根音'));menu.root_menu=roots;roots.setEnabled(known)
-        context=e.project.context_at(chord.start if chord else tick);tonic=context.tonic
+        context=display_context(e.project.context_at(chord.start if chord else tick));tonic=context.tonic
         for label,pc in theme.pitch_class_choices(tonic,context.mode):
             a=roots.addAction(label,lambda checked=False,v=pc:e.chordCommand.emit('root:'+str(v),ids));a.setData(pc);a.setCheckable(True);a.setChecked(bool(single and chord and chord.root%12==pc))
         quick=menu.addMenu(tr('和弦性质'));menu.quality_menu=quick;quick.setEnabled(known)
@@ -720,7 +748,7 @@ class ChordLane(QWidget):
         patterns.addSeparator();custom=patterns.addAction(tr('禁用节奏型识别'));menu.custom_rhythm_action=custom
         custom.setCheckable(True);custom.setChecked(bool(selected) and (not rhythm_recognition_enabled() or all(c.custom_rhythm or c.recognition_disabled for c in selected)))
         custom.setEnabled(rhythm_recognition_enabled() and bool(selected) and not any(c.recognition_disabled for c in selected))
-        custom.setToolTip(tr('仅禁用节奏型识别，不影响和弦名称识别；禁用和弦识别时此项自动启用。') if rhythm_recognition_enabled() else tr('全局节奏型识别已关闭；可在设置 → 和弦 → 节奏型识别中开启。'))
+        custom.setToolTip(tr('仅禁用节奏型识别，不影响和弦名称识别；禁用和弦识别时此项自动启用。') if rhythm_recognition_enabled() else tr('可在「编辑 → 设置 → 和弦」中开启「和弦伴奏节奏型识别」。'))
         custom.triggered.connect(lambda checked:e.chordCommand.emit('custom:'+str(int(checked)),ids))
         menu.addSeparator();action('删除所选和弦',lambda:e.chordCommand.emit('delete',ids),bool(selected),key='delete')
         menu.addSeparator();menu.addAction(self.velocity_action)
@@ -747,6 +775,7 @@ class ChordLane(QWidget):
     def keyPressEvent(self,event):
         e=self.editor;e.edit_target='chords'
         if event.key()==Qt.Key.Key_Escape:
+            self.click_audition.cancel()
             self.edge_timer.stop();self.hold_timer.stop();self.drag=None;self.preview=None;self.previews={};self.drag_originals=[];self.collapse_click=None;self.marquee=None;self.marquee_anchor=None;self.selection_event(set());e.refresh();self.update();return
         from lingfeng.ui.keybindings import binding_owner
         if binding_owner(self) is not None:return super().keyPressEvent(event)
@@ -760,9 +789,8 @@ class ChordLane(QWidget):
     def hideEvent(self,event):
         self.pan_state=None;self.right_press=False
         self.watch_height_handles();self.height_grip.drag=None;self.height_drag_neighbor=None
-        self.edge_timer.stop();self.hold_timer.stop();self.audition_timer.stop()
-        if self.audition_id:self.editor.chordAuditionReleased.emit()
-        self.audition_id='';self.drag=None;self.preview=None;self.previews={};self.drag_originals=[];self.collapse_click=None
+        self.edge_timer.stop();self.hold_timer.stop();self.click_audition.cancel()
+        self.drag=None;self.preview=None;self.previews={};self.drag_originals=[];self.collapse_click=None
         self.marquee=None;self.marquee_anchor=None;self.press_pos=None;self.toggle_off=False;self.unsetCursor()
         super().hideEvent(event)
 
@@ -888,13 +916,23 @@ class NavigatorHeightGrip(QWidget):
         self.drag=None;super().hideEvent(event)
 
 
+def navigator_colors(values):
+    colors = NAVIGATOR_DEFAULT_COLORS.copy()
+    if isinstance(values, dict):
+        for track in colors:
+            value = values.get(track)
+            if isinstance(value, str) and QColor.isValidColorName(value):
+                colors[track] = QColor(value).name().upper()
+    return colors
+
+
 class TimelineNavigator(QWidget):
     navigatorHeightChanged=Signal(int)
-    TRACK_COLORS=('#438F7E','#426BAA','#8565A9')
     TRACK_NAMES=('vocal','chords','instrument')
     def __init__(self,editor):
         super().__init__(editor);self.editor=editor
         self.visible_tracks=('vocal','instrument');self.navigator_height=None
+        self.navigator_layout='pitch';self.track_colors=NAVIGATOR_DEFAULT_COLORS.copy()
         self._tracks_key=None;self._tracks=();self._updating_height=False
         self.height_grip=NavigatorHeightGrip(self)
         self.setFixedHeight(self.preferred_height())
@@ -903,6 +941,11 @@ class TimelineNavigator(QWidget):
     def set_visible_tracks(self,tracks):
         self.visible_tracks=tuple(name for name in self.TRACK_NAMES if name in tracks)
         self.update_height();self.update()
+
+    def set_appearance(self, layout, colors):
+        self.navigator_layout = 'stacked' if layout == 'stacked' else 'pitch'
+        self.track_colors = navigator_colors(colors)
+        self.update()
 
     def set_navigator_height(self,height):
         self.navigator_height=None if height is None else max(NAVIGATOR_MIN_HEIGHT,min(NAVIGATOR_MAX_HEIGHT,int(height)))
@@ -926,7 +969,7 @@ class TimelineNavigator(QWidget):
     def preferred_height(self):
         if self.navigator_height is not None:return self.navigator_height
         ids={index for index,_ in self.active_tracks()}
-        # Two melody bands overlap by a quarter; harmony keeps its own band.
+        # Keep the overview tall enough to read both tracks in either layout.
         units=len(ids)-(.25 if {0,2}<=ids else 0)
         return max(NAVIGATOR_MIN_HEIGHT,round(6+24*units))
 
@@ -950,7 +993,7 @@ class TimelineNavigator(QWidget):
 
     def track_bands(self):
         tracks=dict(self.active_tracks());melodies=[index for index in (0,2) if index in tracks]
-        overlap=.25 if len(melodies)==2 else 0
+        overlap=(1 if self.navigator_layout=='pitch' else .25) if len(melodies)==2 else 0
         count=len(tracks)-overlap
         band=max(1,(self.height()-6)/max(1,count));result={};top=3
         for index in melodies:
@@ -966,7 +1009,6 @@ class TimelineNavigator(QWidget):
         melody_range=(min(melody_pitches,default=48),max(melody_pitches,default=72))
         harmony_range=(min((n.pitch for n in tracks.get(1,())),default=48),max((n.pitch for n in tracks.get(1,())),default=72))
         result=[]
-        # Vocal is painted last so every overlapping pixel uses its color.
         for index in (2,1,0):
             if index not in tracks:continue
             notes=tracks[index];top,band=bands[index]
@@ -981,7 +1023,8 @@ class TimelineNavigator(QWidget):
         e=self.editor;p=QPainter(self);width=max(1,self.width()-KEY_W)
         # Overview music is independent of the camera. Only the viewport box
         # and transport cursors move while browsing the piano roll.
-        cached_layer(self,p,(id(e.project),e.music_revision,self.visible_tracks),self.paint_content)
+        cached_layer(self,p,(id(e.project),e.music_revision,self.visible_tracks,self.navigator_layout,
+                             tuple(self.track_colors.values())),self.paint_content)
         p.setClipRect(KEY_W,0,width,self.height());p.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.paint_camera(p)
         if e.anchor_tick is not None:
@@ -991,23 +1034,46 @@ class TimelineNavigator(QWidget):
     def paint_content(self,p):
         e=self.editor;p.fillRect(self.rect(),paint_color('#EDF2F7'));width=max(1,self.width()-KEY_W)
         p.setFont(QFont('Microsoft YaHei',7))
-        for index,(top,band) in self.track_bands().items():
-            p.setPen(paint_color(self.TRACK_COLORS[index]))
+        bands=self.track_bands()
+        colors=[paint_color(self.track_colors[name]) if self.track_colors[name]==NAVIGATOR_DEFAULT_COLORS[name]
+                else QColor(self.track_colors[name]) for name in self.TRACK_NAMES]
+        shared_melody=self.navigator_layout=='pitch' and 0 in bands and 2 in bands
+        for index,(top,band) in bands.items():
+            if shared_melody and index in (0,2):
+                # The two legends retain separate rows alongside a common pitch axis.
+                band/=2
+                if index==2:top+=band
+            p.setPen(colors[index])
             p.drawText(QRectF(8,top,KEY_W-12,band),Qt.AlignmentFlag.AlignVCenter,tr(('人声','和弦','乐器')[index]))
         p.setClipRect(KEY_W,0,width,self.height())
-        segments=self.segments()
-        previous=None
-        for index,x,y,end in segments:
-            if index!=previous:
-                pen_width=2 if index==0 else 1.6
-                p.setPen(QPen(paint_color(self.TRACK_COLORS[index]),pen_width));previous=index
-            p.drawLine(QPointF(x,y),QPointF(end,y))
+        lines={index:[] for index in bands}
+        for index,x,y,end in self.segments():
+            lines[index].append(QLineF(x,y,end,y))
+        for index in (2,1,0):
+            if index in lines and not (shared_melody and index==2):
+                p.setPen(QPen(colors[index],2 if index==0 else 1.6))
+                p.drawLines(lines[index])
+        if shared_melody:
+            # Recolor only the instrument pixels covered by vocal strokes.
+            # Painting a solid mask also handles repeated notes on either track.
+            ratio=p.device().devicePixelRatioF()
+            layer=QPixmap(round(self.width()*ratio),round(self.height()*ratio))
+            layer.setDevicePixelRatio(ratio);layer.fill(Qt.GlobalColor.transparent)
+            ink=QPainter(layer)
+            try:
+                ink.setPen(QPen(colors[2],2));ink.drawLines(lines[2])
+                ink.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
+                a,b=colors[0].getRgb(),colors[2].getRgb()
+                mixed=QColor(*[(x+y+1)//2 for x,y in zip(a[:3],b[:3])])
+                ink.setPen(QPen(mixed,2));ink.drawLines(lines[0])
+            finally:ink.end()
+            p.drawPixmap(QPointF(0,0),layer)
         # Section markers are boundaries in the overview, leaving the musical
         # labels in the ruler and jump menu where they have room to be read.
         p.setPen(QPen(paint_color('#7E8D9F'),1,Qt.PenStyle.DashLine));p.setBrush(paint_color('#7E8D9F'))
-        starts=e.project.starts
-        for _,bar,_ in e.project.sections():
-            x=KEY_W+starts[bar]/starts[-1]*width
+        duration=e.project.end
+        for _,tick,_ in e.project.section_tick_ranges():
+            x=KEY_W+tick/duration*width
             p.drawLine(QPointF(x,2),QPointF(x,self.height()-2))
             cap=QPainterPath();cap.moveTo(x-3,1);cap.lineTo(x+3,1);cap.lineTo(x,5);cap.closeSubpath();p.drawPath(cap)
 
@@ -1084,6 +1150,7 @@ class PianoRoll(QAbstractScrollArea):
     deleteMeasuresRequested=Signal(object)
     playRequested=Signal(int)
     contextRequested=Signal(object)
+    markerEditRequested=Signal(object,str)
     commandRequested=Signal(str,int)
     notesResized=Signal(object)
     chordCommand=Signal(str,object)
@@ -1109,7 +1176,9 @@ class PianoRoll(QAbstractScrollArea):
         self.marquee_hold=QTimer(self);self.marquee_hold.setSingleShot(True);self.marquee_hold.setInterval(250);self.marquee_hold.timeout.connect(self.begin_marquee)
         self.selection=[[0,3840]];self.selected_note='';self.play_tick=None;self.anchor_tick=None
         self.drag=None;self.preview=None;self.hit_notes=[];self.compact=False;self.pitch_range=None;self.manual_pitch_range=(48,72);self.cursor_tick=0
-        self.panels={'velocity':False,'chords':True,'ruler':True,'navigator':True}
+        self.panels={'velocity':False,'chords':True,'drums':False,'ruler':True,'navigator':True}
+        self.drum_lane=None
+        self.active_track='chords'
         self.pitches=list(range(108,20,-1))
         self.low,self.high=21,108
         self.setViewportMargins(0,0,0,170)
@@ -1138,8 +1207,9 @@ class PianoRoll(QAbstractScrollArea):
         self.selected_chords.intersection_update(chord_ids|getattr(self,'transient_chord_ids',set()))
         if self.selected_chord not in chord_ids:self.selected_chord=''
         end=p.end
-        self.selection=[[max(0,min(a,end-1)),min(b,end)] for a,b in self.selection if a<end]
-        if not self.selection:self.selection=[[0,p.measures[0].ticks]]
+        if self.selection:
+            self.selection=[[max(0,min(a,end-1)),min(b,end)] for a,b in self.selection if a<end]
+            if not self.selection:self.selection=[[0,p.measures[0].ticks]]
         self.update_ranges();self.refresh_timeline()
 
     def update_ranges(self):
@@ -1167,7 +1237,27 @@ class PianoRoll(QAbstractScrollArea):
     def timeline_height(self):return 0 if self.external_ruler else self.bar_ruler_height+RULER_TIME_H
 
     @property
-    def ruler_height(self):return self.timeline_height+(self.lane.total_height() if self.role=='harmony' else 0)
+    def ruler_height(self):
+        if self.role!='harmony':return self.timeline_height
+        return self.timeline_height+sum(h for key,_,h in self.arrangement_rows() if self.panels[key])
+
+    def arrangement_rows(self):
+        rows=[('chords',self.lane,self.lane.total_height())]
+        if self.drum_lane is not None:rows.append(('drums',self.drum_lane,self.lane.chord_height))
+        return rows
+
+    def attach_drum_lane(self,owner):
+        if self.drum_lane is not None:return
+        from lingfeng.ui.roll_arrangement import RollDrumLane
+        self.drum_lane=RollDrumLane(self,owner)
+        self.arrangement_owner=owner
+        self.update_panel_layout()
+
+    def activate_track(self,key):
+        if key==self.active_track:return
+        self.active_track=key
+        owner=getattr(self,'arrangement_owner',None)
+        if owner and getattr(owner,'workspace_ready',False):owner.refresh_track_highlights()
 
     def visual_tick(self):
         clock=getattr(self,'playback_clock',None)
@@ -1222,12 +1312,15 @@ class PianoRoll(QAbstractScrollArea):
 
     def set_panel(self,key,visible):
         self.panels[key]=visible
+        if key in ('chords','drums') and (self.active_track is None or not self.panels[self.active_track]):
+            self.activate_track(next((k for k in ('chords','drums') if self.panels[k]),None))
         if key=='navigator' and visible:self.navigator.update_height()
         self.update_panel_layout();self.refresh()
 
     def update_panel_layout(self):
         navigator_height=self.navigator.preferred_height() if self.panels['navigator'] else 0
-        height=sum(size for name,size in [('velocity',58),('chords',self.lane.total_height()),('navigator',navigator_height)] if self.panels[name] and (name!='chords' or self.role!='harmony'))
+        height=58*bool(self.panels['velocity'])+navigator_height
+        if self.role!='harmony':height+=sum(size for key,_,size in self.arrangement_rows() if self.panels[key])
         self.setMinimumHeight(self.ruler_height+height+62)
         self.setViewportMargins(0,0,0,height)
         self.layout_panels();self.update_ranges()
@@ -1235,10 +1328,13 @@ class PianoRoll(QAbstractScrollArea):
     def layout_panels(self):
         y=self.viewport().geometry().bottom()+1;w=self.viewport().width()
         navigator_height=self.navigator.preferred_height() if self.panels['navigator'] else 0
-        for key,widget,height in [('velocity',self.velocity_lane,58),('chords',self.lane,self.lane.total_height()),('navigator',self.navigator,navigator_height)]:
-            if key=='chords' and self.role=='harmony':
-                widget.setGeometry(0,self.timeline_height,w,height);widget.show();widget.raise_();continue
+        top=self.timeline_height
+        for key,widget,height in [('velocity',self.velocity_lane,58),*self.arrangement_rows(),('navigator',self.navigator,navigator_height)]:
             widget.setVisible(self.panels[key])
+            if key in ('chords','drums') and self.role=='harmony':
+                if self.panels[key]:
+                    widget.setGeometry(0,top,w,height);widget.raise_();top+=height
+                continue
             if self.panels[key]:widget.setGeometry(self.viewport().geometry().left(),y,w,height);y+=height
 
     def center_pitch(self,pitch=60):
@@ -1280,6 +1376,7 @@ class PianoRoll(QAbstractScrollArea):
         """Repaint a camera change without rebuilding musical selection state."""
         if self.camera_batch:return
         self.viewport().update();self.lane.update();self.lane.velocity_lane.update();self.velocity_lane.update();self.navigator.update()
+        if self.drum_lane is not None and self.panels['drums']:self.drum_lane.update()
 
     def time_view_changed(self,*args):
         if self.camera_batch:return
@@ -1402,13 +1499,19 @@ class PianoRoll(QAbstractScrollArea):
 
     def note_degree_label(self,pitch,start,end):
         from lingfeng.ui.theme import roll_degree_text as degree_text
+        from lingfeng.platform.chord_preferences import relative_major_enabled
         values=[];previous=None
         for context in self.project.contexts:
             if context.start>=end or context.end<=start:continue
+            context=display_context(context)
             key=(context.tonic,context.mode)
-            if key!=previous:values.append(degree_text(pitch,context.tonic,context.mode));previous=key
+            if key!=previous:
+                label=degree_text(pitch,context.tonic,context.mode)
+                if not values or values[-1]!=label or not relative_major_enabled():
+                    values.append(label)
+                previous=key
         if not values:
-            context=self.project.context_at(start);values=[degree_text(pitch,context.tonic,context.mode)]
+            context=display_context(self.project.context_at(start));values=[degree_text(pitch,context.tonic,context.mode)]
         return values[0]+(' ('+', '.join(values[1:])+')' if len(values)>1 else '')
 
     def paintEvent(self,event):
@@ -1440,7 +1543,10 @@ class PianoRoll(QAbstractScrollArea):
         tracks=(0,)
         if self.role=='harmony' and layer=='background':
             tracks=theme.HARMONY_BACKGROUND_TRACKS[theme.ROLL_COLORING['harmony']['background_source']]
-        return colored_category(self.project.category(pitch,tick,self.role,pitch_sets,melody_tracks=tracks),self.role)
+        category=self.project.category(pitch,tick,self.role,pitch_sets,melody_tracks=tracks)
+        if self.role=='melody' and not getattr(self,'show_chord_highlight',True):
+            category={'both':'scale','chord':'other'}.get(category,category)
+        return colored_category(category,self.role)
 
     @staticmethod
     def paint_note_outline(painter,rect,inset=0):
@@ -1482,7 +1588,7 @@ class PianoRoll(QAbstractScrollArea):
                         x=self.x_at(tick);p.setPen(QPen(paint_color('#7BA79C'),1,Qt.PenStyle.DashLine));p.drawLine(QPointF(x,self.ruler_height),QPointF(x,h))
         for a,b in self.selection:
             p.fillRect(QRectF(self.x_at(a),self.ruler_height,(b-a)/PPQ*self.zoom,h-self.ruler_height),QColor(103,135,177,18))
-        if self.role=='melody':
+        if self.role=='melody' and getattr(self,'show_chord_highlight',True) and theme.ROLL_COLORING['melody']['match']:
             highlights=getattr(self,'chord_highlights',self.selected_chords|({self.hovered_chord} if self.hovered_chord else set()))
             for chord in self.project.chords:
                 if chord.id not in highlights or chord.start>edge_right or chord.end<edge_left:continue
@@ -1493,6 +1599,8 @@ class PianoRoll(QAbstractScrollArea):
                     if pitch%12 not in pcs:continue
                     rect=QRectF(self.x_at(chord.start),self.y_at(pitch),chord.duration/PPQ*self.zoom,self.row_height)
                     p.fillRect(rect,QColor(30,180,135,100));p.setPen(QPen(paint_color('#247D6E'),1.6));p.setBrush(Qt.BrushStyle.NoBrush);p.drawRect(rect.adjusted(1,1,-1,-1))
+        if getattr(self,'show_rhythm_highlight',True):
+            paint_rhythm_guides(p,self,edge_left,edge_right,self.x_at,self.ruler_height,h)
         if self.role=='melody':
             p.setPen(QPen(paint_color('#647DA7'),1.2,Qt.PenStyle.DashLine))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -1564,19 +1672,20 @@ class PianoRoll(QAbstractScrollArea):
         from lingfeng.music.timing import grid_points
         return grid_points(self.project,self.grid,self.grid_bars)
 
-    def visible_grid_points(self,left,right):
+    def visible_grid_points(self,left,right,step=None,bars=None):
         """Generate only ruler/grid divisions intersecting the current viewport."""
         starts=self.project.starts;end=starts[-1]
         if right<0 or left>end:return
-        if self.grid_bars:
-            first=max(0,(bisect_right(starts,left)-1)//self.grid_bars*self.grid_bars)
-            for index in range(first,len(starts),self.grid_bars):
+        if bars is None:bars=self.grid_bars
+        if bars:
+            first=max(0,(bisect_right(starts,left)-1)//bars*bars)
+            for index in range(first,len(starts),bars):
                 tick=starts[index]
                 if tick>right:break
                 if tick>=left:yield tick
-            if (len(starts)-1)%self.grid_bars and left<=end<=right:yield end
+            if (len(starts)-1)%bars and left<=end<=right:yield end
             return
-        step=max(1,self.grid)
+        step=max(1,self.grid if step is None else step)
         first=max(0,bisect_right(starts,left)-1)
         for index in range(first,len(starts)-1):
             a,b=starts[index:index+2]
@@ -1614,13 +1723,16 @@ class PianoRoll(QAbstractScrollArea):
         linked=self.linked_notes(note.id)
         self.previous_duration=max(n.end for n in linked)-min(n.start for n in linked) if linked else note.duration
 
-    def timeline_begin(self,tick,modifiers):
+    def timeline_begin(self,tick,modifiers,*,click=False):
         from lingfeng.music.timing import selected_measures
         bar=self.project.measure_at(tick);ctrl=bool(modifiers&Qt.KeyboardModifier.ControlModifier);shift=bool(modifiers&Qt.KeyboardModifier.ShiftModifier)
         old=set(selected_measures(self.project,self.selection)) if ctrl else set()
         anchor=self.timeline_anchor if shift and self.timeline_anchor is not None else bar
         selected=set(range(min(anchor,bar),max(anchor,bar)+1));chosen=(old^selected) if ctrl and not shift else old|selected
-        self.selection=[self.project.starts[i:i+2] for i in sorted(chosen)]
+        starts=self.project.starts
+        if click and modifiers==Qt.KeyboardModifier.NoModifier and self.selection==[starts[bar:bar+2]]:
+            chosen.clear()
+        self.selection=[starts[i:i+2] for i in sorted(chosen)]
         self.timeline_drag_state=(True,anchor,old,ctrl and not shift)
         if not shift:self.timeline_anchor=bar
         self.selection=merge_ranges(self.selection);self.selectionChanged.emit(self.selection);self.refresh_timeline()
@@ -1636,7 +1748,7 @@ class PianoRoll(QAbstractScrollArea):
         self.selection=merge_ranges(self.selection);self.selectionChanged.emit(self.selection);self.refresh_timeline()
 
     def paint_ruler(self,p,w,h,x_at):
-        from lingfeng.ui.theme import roll_pitch_name as pitch_name
+        from lingfeng.ui.theme import roll_key_label
         p.save();p.fillRect(QRectF(0,0,w,h),paint_color('#F8FAFC'));p.setClipRect(KEY_W,0,w-KEY_W,h)
         upper=self.bar_ruler_height
         for a,b in self.selection:p.fillRect(QRectF(x_at(a),0,x_at(b)-x_at(a),upper),paint_color('#E5EDF6'))
@@ -1651,6 +1763,9 @@ class PianoRoll(QAbstractScrollArea):
             x=x_at(tick)
             if KEY_W<=x<=w:p.setPen(QPen(paint_color('#9BACBF'),.7));p.drawLine(QPointF(x,h-10),QPointF(x,h))
         first=max(0,bisect_right(starts,left)-1);last=min(len(starts)-1,bisect_right(starts,end))
+        p.setPen(paint_color('#C4D0DF'))
+        for tick in starts[first:last]:
+            x=x_at(tick);p.drawLine(QPointF(x,0),QPointF(x,h))
         for i in range(first,last):
             a,b=starts[i:i+2]
             x=x_at(a);right=x_at(b)
@@ -1659,10 +1774,14 @@ class PianoRoll(QAbstractScrollArea):
             p.save();p.setClipRect(QRectF(x+2,0,max(0,right-x-5),h),Qt.ClipOperation.IntersectClip)
             p.setFont(QFont('Segoe UI',9,QFont.Weight.DemiBold));p.setPen(paint_color('#34465E'));p.drawText(QPointF(label_x+6,16),str(i+1))
             section_x=label_x+6+p.fontMetrics().horizontalAdvance(str(i+1))+10
-            section=self.project.measures[i].section
-            if section:
+            points=self.project.measures[i].section_points()
+            for j,(offset,section) in enumerate(points):
                 p.setFont(QFont('Segoe UI',8,QFont.Weight.DemiBold));p.setPen(paint_color('#247D6E'))
-                p.drawText(QPointF(section_x,16),p.fontMetrics().elidedText(section,Qt.TextElideMode.ElideRight,max(0,int(right-section_x-6))))
+                anchor=x_at(a+offset)
+                if offset:p.drawLine(QPointF(anchor,2),QPointF(anchor,18))
+                sx=max(section_x,anchor+3)
+                limit=x_at(a+points[j+1][0]) if j+1<len(points) else right
+                p.drawText(QPointF(sx,16),p.fontMetrics().elidedText(section,Qt.TextElideMode.ElideRight,max(0,int(limit-sx-4))))
             next_label=label_x+4
             if self.project.marker_visible(i) and self.panels['ruler']:
                 c=self.project.context_at(a);m=self.project.measures[i];p.setFont(QFont('Segoe UI',8));p.setPen(paint_color('#34465E'))
@@ -1670,7 +1789,7 @@ class PianoRoll(QAbstractScrollArea):
                 key_x=label_x+6+p.fontMetrics().horizontalAdvance('16/16')+12
                 next_tick=min([b]+[c.start for c in self.project.contexts if a<c.start<b])
                 width=max(0,min(w,x_at(next_tick))-key_x-6)
-                p.drawText(QPointF(key_x,34),p.fontMetrics().elidedText(f'1={pitch_name(c.tonic)} · {c.mode}',Qt.TextElideMode.ElideRight,int(width)))
+                p.drawText(QPointF(key_x,34),p.fontMetrics().elidedText(roll_key_label(c),Qt.TextElideMode.ElideRight,int(width)))
             # At fine zoom, label visible grid positions as bar.beat + fraction.
             if not self.grid_bars:
                 beat=PPQ*4//self.project.measures[i].denominator
@@ -1684,14 +1803,14 @@ class PianoRoll(QAbstractScrollArea):
                     width=p.fontMetrics().horizontalAdvance(label)
                     if gx+width>min(w,right)-4:continue
                     p.drawText(QPointF(gx,upper+14),label);next_label=gx+width+12
-            p.restore();p.setPen(paint_color('#C4D0DF'));p.drawLine(QPointF(x,0),QPointF(x,h))
+            p.restore()
         if self.panels['ruler']:
             for c in self.project.contexts:
                 if c.start in starts:continue
                 x=x_at(c.start);end=min(c.end,starts[self.project.measure_at(c.start)+1]);width=max(0,x_at(end)-x-6)
                 if width<8 or x>w or x_at(end)<KEY_W:continue
                 p.setFont(QFont('Segoe UI',8));p.setPen(paint_color('#927241'));p.drawLine(QPointF(x,20),QPointF(x,h))
-                p.drawText(QPointF(x+3,34),p.fontMetrics().elidedText(f'1={pitch_name(c.tonic)} · {c.mode}',Qt.TextElideMode.ElideRight,int(width)))
+                p.drawText(QPointF(x+3,34),p.fontMetrics().elidedText(roll_key_label(c),Qt.TextElideMode.ElideRight,int(width)))
         p.restore();p.fillRect(QRectF(0,0,KEY_W,h),paint_color('#F8FAFC'));p.setFont(QFont('Microsoft YaHei',8));p.setPen(paint_color('#78879B'));p.drawText(6,17,tr('小节'));p.drawText(6,upper+19,tr('时间尺'))
         p.setPen(QPen(paint_color('#9BACBF'),1));p.drawLine(QPointF(0,upper),QPointF(w,upper))
 
@@ -1998,21 +2117,23 @@ class PianoRoll(QAbstractScrollArea):
         from lingfeng.ui.menu_layout import arrange_note_menu
         arrange_note_menu(menu)
 
-    def jump_to_measure(self,bar):
+    def jump_to_measure(self,bar,offset=0):
         if not 0<=bar<len(self.project.measures):return
-        tick=self.project.starts[bar]
+        tick=self.project.starts[bar]+offset
         self.horizontalScrollBar().setValue(round(tick/PPQ*self.zoom))
         self.cursor_tick=tick;self.playheadChanged.emit(tick)
         self.measureActivated.emit(bar);self.navigationRequested.emit();self.refresh()
 
-    def timeline_menu(self,pos,preserve=False):
+    def timeline_menu(self,pos,preserve=False,*,translate=tr):
+        tr=translate
         tick=self.tick_at(pos.x());bar=self.project.measure_at(tick);menu=QMenu(self)
         starts=self.project.starts
         selected=copy.deepcopy(self.selection) if self.selection and (preserve or any(a<=tick<b for a,b in self.selection)) else [starts[bar:bar+2]]
         from lingfeng.music.timing import selected_measures
         bars=selected_measures(self.project,selected);selected=[starts[i:i+2] for i in bars]
         self.selection=selected;self.selectionChanged.emit(selected);self.refresh_timeline()
-        menu.addAction(tr('设置所选小节拍号与调性…'),lambda:self.contextRequested.emit(selected))
+        menu.addAction(tr('设置所选小节拍号…'),lambda:self.markerEditRequested.emit(selected,'meter'))
+        menu.addAction(tr('设置所选小节调号…'),lambda:self.markerEditRequested.emit(selected,'key'))
         sections=QMenu(tr('段落标识'),menu);menu.section_menu=sections
         menu.section_action=menu.addMenu(sections);menu.section_action.setParent(menu)
         from lingfeng.music.model import SECTIONS
@@ -2020,12 +2141,13 @@ class PianoRoll(QAbstractScrollArea):
         for name in SECTIONS:sections.addAction(name,lambda checked=False,n=name:self.sectionRequested.emit(bars,n))
         jumps=QMenu(tr('跳转小节'),menu);menu.section_jump_menu=jumps
         menu.section_jump_action=menu.addMenu(jumps);menu.section_jump_action.setParent(menu)
-        marked_sections=self.project.sections()
-        for name,index,_ in marked_sections:
-            action=jumps.addAction(tr('{0} · 第 {1} 小节',name,index+1),lambda checked=False,i=index:self.jump_to_measure(i));action.setData(index)
+        marked_sections=self.project.section_tick_ranges()
+        for name,start,_ in marked_sections:
+            index=bisect_right(starts,start)-1
+            action=jumps.addAction(tr('{0} · 第 {1} 小节',name,index+1),lambda checked=False,i=index,o=start-starts[index]:self.jump_to_measure(i,o));action.setData(index)
         if not jumps.actions():jumps.addAction(tr('暂无段落标识')).setEnabled(False)
         jumps.action_refs=jumps.actions()
-        section=next((range(a,b) for _,a,b in marked_sections if a<=bar<b),())
+        section=next((range(bisect_right(starts,a)-1,bisect_right(starts,b-1)) for _,a,b in marked_sections if a<=tick<b),())
         section_ranges=[starts[i:i+2] for i in section]
         menu.section_selection_action=menu.addAction(
             tr('选中本小节所在段落的所有小节'),

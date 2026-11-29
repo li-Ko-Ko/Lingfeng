@@ -27,19 +27,17 @@
 !/docs/SOUNDBANKS.md
 !/docs/PROGRESSIONS.md
 !/docs/THIRD_PARTY.md
-!/docs/screenshots/
-/docs/screenshots/*
-!/docs/screenshots/compose.png
-!/docs/screenshots/chord-degree-shortcuts.png
-!/docs/screenshots/spatial-score.png
-!/docs/screenshots/lyrics-rap.png
-!/docs/screenshots/measure-selection.png
+/assets/*
+!/assets/lingfeng.ico
+!/assets/check.svg
+!/assets/rhythm-dictionary.json
 /scripts/*
 !/scripts/audit_text.py
 !/scripts/build_synth_packs.py
 !/scripts/build_piano_packs.py
 !/scripts/collect_qt_notices.py
 !/scripts/export_help.py
+!/scripts/import_rhythm_dictionary.py
 !/scripts/package_release.py
 !/scripts/release_policy.py
 !/scripts/run_regression.py
@@ -47,8 +45,22 @@
 !/scripts/verify_release.py
 /tests/legacy/
 /tests/test_architecture.py
-/examples/*.popscore
-/examples/lingfeng-rap.mid
+/examples/*
+!/examples/demo.lfs
+!/examples/demo.mid
+!/examples/lingfeng-bar-patterns.lfs
+!/examples/lingfeng-chord-editing.lfs
+!/examples/lingfeng-input.lfs
+!/examples/lingfeng-layout.lfs
+!/examples/lingfeng-lyric-bars.lfs
+!/examples/lingfeng-lyrics.lfs
+!/examples/lingfeng-melisma.lfs
+!/examples/lingfeng-melisma.mid
+!/examples/lingfeng-rap.lfs
+!/examples/lingfeng-sections.lfs
+!/examples/lingfeng-structure.lfs
+!/examples/lingfeng-symbols.lfs
+!/examples/ties-regression.lfs
 /licenses/qt-6.9.2/qtbase/src/widgets/doc/images/licensewizard-flow.png
 
 /licenses/sfizz-1.2.3/
@@ -57,7 +69,6 @@
 !/synths/stk-essentials/
 !/synths/stk-colors/
 !/synths/stk-acoustic/
-!/synths/piano-small/
 !/synths/generaluser-gs/
 !/synths/pfsynth/
 

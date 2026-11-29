@@ -57,7 +57,7 @@ class MelodyWindow(FloatingPane):
         options.addAction(self.sync)
         options.addSeparator()
         options.addAction(self.roll.lane.velocity_action)
-        for key in ('chords', 'velocity', 'ruler'):
+        for key in ('chords', 'drums', 'velocity', 'ruler'):
             options.addAction(self.view_controls.panel_actions[key])
         self.tool.currentIndexChanged.connect(lambda: setattr(self.roll, 'tool', self.tool.currentData()))
         self.length.currentIndexChanged.connect(self.set_duration)
@@ -80,7 +80,7 @@ class MelodyWindow(FloatingPane):
             height=roll.row_height, pitch=pitch, compact=roll.compact, bounds=roll.pitch_range,
             manual_bounds=roll.manual_pitch_range, tool=self.tool.currentIndex(), grid=self.grid.currentIndex(),
             triplet=self.grid.triplet, length=self.length.currentIndex(), length_triplet=self.length.triplet,
-            dotted=self.length.dotted_action.isChecked(), panels=roll.panels.copy(),
+            dotted=self.length.dotted_action.isChecked(), panels=roll.panels.copy(),active_track=roll.active_track,
             selected=set(roll.selected_ids), duration=roll.previous_duration, previous=roll.previous_note_id,
             sync=self.sync.isChecked(), follow=self.transport_controls.follow.isChecked(),
         )
@@ -96,6 +96,8 @@ class MelodyWindow(FloatingPane):
         self.length.dotted_action.setChecked(state['dotted'])
         for key, value in state['panels'].items():
             self.view_controls.panel_actions[key].setChecked(value)
+        active=state.get('active_track')
+        if active and roll.panels[active]:roll.activate_track(active)
         roll.zoom = state['zoom']
         roll.compact = state['compact']
         roll.pitch_range = state['bounds']

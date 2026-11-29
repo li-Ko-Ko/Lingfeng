@@ -56,6 +56,17 @@ def performed(part):
 
 
 class MusicXMLExportTests(unittest.TestCase):
+    def test_exported_section_offsets_follow_the_selected_range(self):
+        project = song()
+        project.measures[0].set_section_points([(0, 'intro'), (480, 'verse'), (1920, 'chorus')])
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'selection.musicxml'
+            export_musicxml(project, path, which='melody', start=240, end=2160)
+            first = ET.parse(path).find('.//part/measure')
+        self.assertEqual([(d.findtext('direction-type/rehearsal'), d.findtext('offset', '0'))
+                          for d in first.findall('direction') if d.find('direction-type/rehearsal') is not None],
+                         [('verse', '240'), ('chorus', '1680')])
+
     def test_mxl_rap_keeps_speech_rhythm_lyrics_and_existing_melody(self):
         p=Project(notes=[Note(2880,480,60),Note(3600,120,62),Note(3720,120,64)],
                   instrument_notes=[Note(0,480,72),Note(480,480,74)])

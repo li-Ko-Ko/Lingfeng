@@ -57,6 +57,16 @@ class HelpTests(unittest.TestCase):
         for language in ('zh','en'):
             dialog=self.dialog(language,True);text=dialog.browser.toPlainText()
             self.assertIn(__version__,text);self.assertIn('MIT',text);self.assertIn('38',text)
+
+    def test_drum_guide_opens_its_topic_and_accepts_separate_search_terms(self):
+        for language in ('zh','en'):
+            i18n.set_language(language)
+            dialog=HelpDialog(topic='节奏块与独立卷帘')
+            self.addCleanup(dialog.deleteLater)
+            topic=next(i for i,t in enumerate(TOPICS) if t[0]=='节奏块与独立卷帘')
+            self.assertEqual(dialog.list.currentRow(),topic)
+            dialog.search.setText('MIDI 鼓点')
+            self.assertIn(topic,self.visible(dialog))
     def test_superseded_help_claims_are_removed(self):
         text=' '.join(' '.join(topic) for topic in TOPICS)
         for stale in ('歌词提交后立即更新谱面','Apply, delete, undo and redo refresh the score immediately',

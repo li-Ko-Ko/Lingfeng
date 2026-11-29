@@ -14,7 +14,7 @@ from lingfeng.ui.theme import PANEL_BORDERS, PANEL_SURFACES, color, is_dark
 from lingfeng.ui.painting import cached_layer, time_view_key
 from lingfeng.ui.timeline import TimelineGesture, RULER_TIME_H
 from lingfeng.ui.navigation import watch_scrollbar
-from lingfeng.ui.workspace_tabs import WorkspaceScoreTabs, WorkspaceTabBar
+from lingfeng.ui.workspace_tabs import WorkspaceTabs, WorkspaceTabBar
 import time
 
 
@@ -22,8 +22,11 @@ from lingfeng.ui.panes import FloatingPane, RollTransport, RollVolumeControls
 
 
 class Timeline(QWidget):
-    def __init__(self,roll):
+    def __init__(self,roll,owner,*,translate=tr,history_source='timeline'):
         super().__init__();self.roll=roll;self.gesture=TimelineGesture(self,lambda:self.roll,self.offset);self.context_handled=0;self.setMouseTracking(True);self.setFixedHeight(roll.bar_ruler_height+RULER_TIME_H);self.setMinimumWidth(0);self.setToolTip(tr('上方选择小节；下方单击定位，拖动设置循环，Shift 延伸循环。'))
+        self.owner=owner;self.translate=translate;self.history_source=history_source
+    def measure_menu(self,pos,preserve=False):
+        return self.roll.timeline_menu(pos,preserve,translate=self.translate)
     def offset(self):
         if getattr(self.roll,'main_timeline_state',False) or self.roll.window()!=self.window():return 0
         return self.roll.viewport().mapToGlobal(QPoint(0,0)).x()-self.mapToGlobal(QPoint(0,0)).x()
@@ -40,7 +43,10 @@ class Timeline(QWidget):
         p.setClipRect(KEY_W,0,self.width()-KEY_W,self.height())
         if e.anchor_tick is not None:
             p.setPen(QPen(color('#426BAA'),1.2,Qt.PenStyle.DashLine));p.drawLine(QPointF(x_at(e.anchor_tick),0),QPointF(x_at(e.anchor_tick),self.height()))
-        p.setPen(QPen(color('#D15F49'),2));p.drawLine(QPointF(x_at(e.visual_tick()),0),QPointF(x_at(e.visual_tick()),self.height()))
+        self.paint_playhead(p)
+    def paint_playhead(self,painter):
+        x=self.x_at(self.roll.visual_tick())
+        painter.setPen(QPen(color('#D15F49'),2));painter.drawLine(QPointF(x,0),QPointF(x,self.height()))
     def tick(self,pos):return max(0,min(self.roll.project.end-1,self.roll.snap_time(self.roll.tick_at(pos.x()-self.offset()))))
     def mousePressEvent(self,event):
         self.gesture.press(event);self.update()
@@ -55,7 +61,7 @@ class Timeline(QWidget):
         self.roll.time_wheel(event,event.position().x()-self.offset())
     def contextMenuEvent(self,event):
         if self.gesture.state or time.monotonic()-self.context_handled<.5 or event.pos().y()>=self.roll.bar_ruler_height:return
-        self.roll.timeline_menu(event.pos()-QPoint(self.offset(),0)).exec(event.globalPos())
+        self.measure_menu(event.pos()-QPoint(self.offset(),0)).exec(event.globalPos())
     def hideEvent(self,event):self.gesture.cancel();super().hideEvent(event)
 
 
@@ -123,16 +129,16 @@ class WorkspaceMixin:
         head.addWidget(self.melody_title,1)
         from PySide6.QtWidgets import QCheckBox
         self.melody_sync=QAction(tr('同步时间轴'),self.melody_window);self.melody_sync.setCheckable(True);self.melody_sync.setToolTip(tr('同步主界面的滚动、缩放与跟随播放游标；取消后独立控制。'));self.melody_sync.toggled.connect(lambda value:self.set_timeline_sync(value,self.roll));head.addStretch()
-        self.floating_melody_chords=True
+        self.floating_melody_chords=self.roll_lane_visibility['melody']['chords']
         self.melody_transport=RollTransport(self);self.melody_options=self.melody_transport.options
-        options=QMenu(self.melody_options);self.melody_chords_action=options.addAction(tr('显示和弦轨'));self.melody_chords_action.setCheckable(True);self.melody_chords_action.setChecked(True)
+        options=QMenu(self.melody_options);self.melody_chords_action=self.view_controls.panel_actions['chords']
+        options.addAction(self.melody_chords_action);options.addAction(self.view_controls.panel_actions['drums'])
         options.insertAction(self.melody_chords_action,self.melody_sync);options.insertSeparator(self.melody_chords_action)
-        self.melody_chords_action.toggled.connect(self.toggle_melody_lane)
         options.addAction(self.roll.lane.velocity_action)
         for key in ('velocity','ruler'):options.addAction(self.view_controls.panel_actions[key])
         self.melody_options.setMenu(options)
-        self.melody_float=IconButton('float');self.melody_float.setToolTip(tr('悬浮当前选项卡'));self.melody_float.setAccessibleName(tr('悬浮当前选项卡'));self.melody_float.activated.connect(lambda:self.toggle_roll_floating(self.melody_window));head.addWidget(self.melody_float);ed.insertWidget(0,self.melody_header)
-        self.melody_hide=IconButton('close');self.melody_hide.setToolTip(tr('关闭当前选项卡'));self.melody_hide.setAccessibleName(tr('关闭当前选项卡'));self.melody_hide.activated.connect(lambda:self.melody_view_actions[self.roll.melody_track].setChecked(False));head.addWidget(self.melody_hide)
+        self.melody_float=IconButton('float',tab_action=True);self.melody_float.setToolTip(tr('悬浮当前选项卡'));self.melody_float.setAccessibleName(tr('悬浮当前选项卡'));self.melody_float.activated.connect(lambda:self.toggle_roll_floating(self.melody_window));head.addWidget(self.melody_float);ed.insertWidget(0,self.melody_header)
+        self.melody_hide=IconButton('close',tab_action=True);self.melody_hide.setToolTip(tr('关闭当前选项卡'));self.melody_hide.setAccessibleName(tr('关闭当前选项卡'));self.melody_hide.activated.connect(lambda:self.melody_view_actions[self.roll.melody_track].setChecked(False));head.addWidget(self.melody_hide)
         body=QFrame();body.setObjectName('melodyRollBody')
         self.melody_body_layout=QVBoxLayout(body);self.melody_body_layout.setContentsMargins(1,0,1,2);self.melody_body_layout.setSpacing(0)
         self.melody_body_layout.addWidget(self.melody_transport)
@@ -145,14 +151,18 @@ class WorkspaceMixin:
         self.main_roll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff);self.main_roll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.main_roll.selectionChanged.connect(self.selection_changed);self.main_roll.playheadChanged.connect(self.seek);self.main_roll.playRequested.connect(self.play_from)
         self.main_roll.contextRequested.connect(self.edit_context);self.main_roll.markerRequested.connect(self.edit_marker);self.main_roll.insertMeasureRequested.connect(self.insert_measure)
+        self.main_roll.markerEditRequested.connect(self.edit_context)
         self.main_roll.chordRequested.connect(self.edit_chord);self.main_roll.harmonyRequested.connect(self.open_harmony);self.main_roll.deleteChord.connect(self.delete_chord);self.main_roll.chordMoved.connect(self.move_chord)
         self.main_roll.chordSelected.connect(self.select_chord)
-        self.navigator=TimelineNavigator(self.roll);self.timeline=Timeline(self.roll)
+        self.navigator=TimelineNavigator(self.roll);self.timeline=Timeline(self.roll,self)
         self.compose_layout.setContentsMargins(6,4,6,4);self.compose_layout.setSpacing(3)
         shell=self.centralWidget();shell.layout().insertWidget(shell.layout().indexOf(self.stack),self.navigator);self.compose_layout.addWidget(self.timeline)
         self.tracks=QSplitter(Qt.Orientation.Vertical);self.tracks.setChildrenCollapsible(False);self.tracks.setHandleWidth(4);self.compose_layout.addWidget(self.tracks,1)
         self.compose_spacer=QWidget();self.compose_spacer.setSizePolicy(QSizePolicy.Policy.Preferred,QSizePolicy.Policy.Expanding);self.compose_layout.addWidget(self.compose_spacer);self.compose_spacer.hide()
-        self.chord_lane=ChordLane(self.roll);self.chord_lane.structure=False;self.chord_lane.update_height()
+        from lingfeng.ui.drum_lane import ArrangementLane
+        self.chord_lane=ArrangementLane(self.roll,self)
+        self.drum_lane=self.chord_lane.drums
+        self.drum_window=None
         self.shared_scroll=QScrollBar(Qt.Orientation.Horizontal);self.shared_scroll.setFixedHeight(16);self.shared_scroll.setToolTip(tr('共享时间轴'));self.shared_scroll.valueChanged.connect(self.scroll_shared);self.compose_layout.addWidget(self.shared_scroll)
         watch_scrollbar(self.shared_scroll,lambda:self.cancel_follow(self.main_roll))
         self.mixer_sources=QWidget(self);self.mixer_sources.setLayout(bottom);self.mixer_sources.hide()
@@ -161,7 +171,7 @@ class WorkspaceMixin:
         self.harmony_window=HarmonyWindow(self)
         self.score_tools=FloatingPane(tr('制谱编辑器'),self,'score');body=QWidget();box=QVBoxLayout(body);box.setContentsMargins(2,2,2,2);box.setSpacing(2);self.score_tools.setWidget(body)
         self.score_shared_tools=QWidget();self.score_shared_layout=QVBoxLayout(self.score_shared_tools);self.score_shared_layout.setContentsMargins(0,0,0,0);box.addWidget(self.score_shared_tools)
-        self.score_tabs=WorkspaceScoreTabs();self.score_roll_stack=self.score_tabs
+        self.score_tabs=WorkspaceTabs();self.score_tabs.setObjectName('workspaceScoreTabs');self.score_roll_stack=self.score_tabs
         self.score_melody_page=QWidget();self.score_melody_layout=QVBoxLayout(self.score_melody_page);self.score_melody_layout.setContentsMargins(0,0,0,0)
         self.score_harmony_page=QWidget();self.score_harmony_layout=QVBoxLayout(self.score_harmony_page);self.score_harmony_layout.setContentsMargins(0,0,0,0)
         self.score_tabs.addTab(self.score_melody_page,tr('旋律卷帘'));self.score_tabs.addTab(self.score_harmony_page,tr('和弦卷帘'))
@@ -182,14 +192,15 @@ class WorkspaceMixin:
             action.toggled.connect(lambda value,k=key:self.set_score_panel_visible(k,value));self.score_view_actions[key]=action
         self.score_footer=RollVolumeControls(self);box.addWidget(self.score_footer)
         self.score_tools.setMinimumHeight(100)
-        self.score_float=IconButton('float');self.score_float.setToolTip(tr('悬浮当前选项卡'));self.score_float.setAccessibleName(tr('悬浮当前选项卡'));self.score_float.activated.connect(lambda:self.toggle_score_panel_floating(self.current_score_panel()))
-        self.score_close=IconButton('close');self.score_close.setToolTip(tr('关闭当前选项卡'));self.score_close.setAccessibleName(tr('关闭当前选项卡'));self.score_close.activated.connect(lambda:self.set_score_panel_visible(self.current_score_panel(),False))
-        corner=QWidget();corner_layout=QHBoxLayout(corner);corner_layout.setContentsMargins(0,0,0,0);corner_layout.setSpacing(2);corner_layout.addWidget(self.score_float);corner_layout.addWidget(self.score_close);self.score_tabs.setCornerWidget(corner)
+        self.score_float=IconButton('float',tab_action=True);self.score_float.setToolTip(tr('悬浮当前选项卡'));self.score_float.setAccessibleName(tr('悬浮当前选项卡'));self.score_float.activated.connect(lambda:self.toggle_score_panel_floating(self.current_score_panel()))
+        self.score_close=IconButton('close',tab_action=True);self.score_close.setToolTip(tr('关闭当前选项卡'));self.score_close.setAccessibleName(tr('关闭当前选项卡'));self.score_close.activated.connect(lambda:self.set_score_panel_visible(self.current_score_panel(),False))
+        corner=QWidget();corner_layout=QHBoxLayout(corner);corner_layout.setContentsMargins(2,0,3,1);corner_layout.setSpacing(2);corner_layout.addWidget(self.score_float);corner_layout.addWidget(self.score_close);self.score_tabs.setCornerWidget(corner)
         self.score_tabs.currentChanged.connect(self.mount_panels)
         self.score_splitter.splitterMoved.connect(self.remember_score_panel_height)
         self.visibility_button=QToolButton();self.visibility_button.setText(tr('显示'));self.visibility_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup);menu=QMenu(self.visibility_button);self.visibility_actions={}
+        self.view_preference_actions=[]
         self.melody_view_actions={}
-        for key,label,visible in [('navigator','全局进度',True),('timeline','时间轴',True),('melody','旋律钢琴卷帘',True),('chords','和弦轨',True),('harmony','和弦钢琴卷帘',False),('volume','音量控制',True)]:
+        for key,label,visible in [('navigator','全局进度',True),('timeline','时间轴',True),('melody','旋律钢琴卷帘',True),('chords','和弦轨',self.arrangement_visibility['chords']),('drums','节奏轨',self.arrangement_visibility['drums']),('harmony','和弦钢琴卷帘',False),('volume','音量控制',True)]:
             a=QAction(tr(label),menu);a.setCheckable(True);a.setChecked(visible);a.toggled.connect(lambda value,k=key:self.visibility_changed(k));self.visibility_actions[key]=a
             if key=='melody':
                 # Keep the shared editor's internal dock visibility for pane navigation.
@@ -197,12 +208,14 @@ class WorkspaceMixin:
                     track_action=menu.addAction(self.project.melody_name(track));track_action.setCheckable(True);track_action.setChecked(True)
                     track_action.toggled.connect(lambda shown,t=track:self.melody_visibility_changed(t,shown))
                     self.melody_view_actions[track]=track_action
-            else:menu.addAction(a)
+            elif key not in ('chords','drums'):menu.addAction(a)
+            if key=='harmony':menu.addAction(tr('节奏卷帘'),self.open_current_drum_roll)
         self.refresh_melody_tabs()
         menu.addSeparator()
         menu.addAction(self.chord_lane.velocity_action)
         for label,controls in [('旋律卷帘',self.view_controls),('和弦卷帘',self.harmony_window.view_controls)]:
-            sub=menu.addMenu(tr(label));sub.addAction(controls.panel_actions['velocity']);sub.addAction(controls.panel_actions['ruler'])
+            sub=menu.addMenu(tr(label))
+            for key in ('chords','drums','velocity','ruler'):sub.addAction(controls.panel_actions[key])
             if controls is self.harmony_window.view_controls:sub.addAction(self.harmony_window.recognition_action)
             controls.panel_actions['ruler'].toggled.connect(self.update_shared_views)
         self.visibility_button.setMenu(menu);self.compose_menu_actions=list(menu.actions())
@@ -224,9 +237,96 @@ class WorkspaceMixin:
         self.workspace_ready=True;self.mount_panels()
         for lane in (self.chord_lane,self.roll.lane,self.harmony_window.roll.lane):lane.aux_ruler_scale=self.chord_ruler_scale
         self.follow_playhead.toggled.connect(lambda value:self.sync_follow(value))
+        self.follow_playhead.clicked.connect(self.locate_follow_cursor)
         for _,r,_,controls in self.view_panes():controls.follow.toggled.connect(lambda value,r=r:self.sync_follow(value,r))
 
+    def save_drum_pattern(self,block_id,lane=None):
+        from PySide6.QtWidgets import QMessageBox
+        from lingfeng.music.cycles import cycle_summary
+        from lingfeng.music.drums import capture_drum_pattern
+        lane=lane or self.drum_lane
+        block=lane.block(block_id)
+        blocks=lane.selected_blocks() if block_id in lane.selected or block is None else [block]
+        translate=lane.translate
+        title=translate('另存为鼓型…')
+        parent=QApplication.activeModalWidget() or lane.window()
+        try:
+            pattern,repeats=capture_drum_pattern(self.project,blocks)
+        except ValueError as exc:
+            QMessageBox.information(parent,title,translate(str(exc)))
+            return
+        first=self.project.measure_at(blocks[0].start)+1
+        last=first+pattern.bars*repeats-1
+        description=translate('小节 {0}–{1} · {2}/{3}',first,last,pattern.numerator,pattern.denominator)
+        summary=cycle_summary(pattern.bars,repeats)
+        prompt='\n'.join((description,summary,translate('鼓型名称')))
+        name,ok=QInputDialog.getText(parent,title,prompt)
+        if not ok or not name.strip():return
+        pattern.name=name.strip()
+        self.mutate(translate('保存鼓型'),lambda p:p.drum_patterns.append(pattern),source=lane.history_source)
+
+    def edit_drum_block(self,block_id,lane=None):
+        if self.workspace!='compose':return
+        from lingfeng.ui.drum_block_dialog import DrumBlockDialog
+        lane=lane or self.drum_lane
+        block=lane.block(block_id)
+        if block is None:return
+        dialog=DrumBlockDialog(self.project,block,lane.window(),translate=lane.translate)
+        def save_selection():
+            self.save_drum_pattern(block_id,lane)
+            if self.project is not dialog.project:
+                dialog.load_patterns(self.project)
+        dialog.saveRequested.connect(save_selection)
+        try:
+            if dialog.exec()!=dialog.DialogCode.Accepted:return
+            updated=dialog.value()
+            open_roll=dialog.open_roll
+        finally:dialog.deleteLater()
+        if updated!=block:
+            if not self.mutate(tr('编辑节奏块'),lambda project:project.put_drum_block(updated),source=lane.history_source):return
+        if open_roll:self.open_drum_roll(block_id)
+
+    def preview_drum_pattern_cycle(self,block_id):
+        if self.workspace!='compose':return
+        roll=self.drum_window
+        if roll and roll.block_id==block_id and roll.transport.playing:
+            roll.stop_preview()
+            return
+        if self.transport.playing:return
+        if roll and roll.transport.playing:roll.stop_preview()
+        self.open_drum_roll(block_id)
+        self.drum_window.play_cycle()
+
+    def open_current_drum_roll(self):
+        if self.drum_window is not None and self.drum_window.isVisible():
+            if self.drum_window.isMinimized():self.drum_window.showNormal()
+            self.drum_window.raise_();self.drum_window.activateWindow()
+            return
+        blocks=self.drum_lane.selected_blocks()
+        self.open_drum_roll(blocks[0].id if blocks else None)
+
+    def open_drum_roll(self,block_id):
+        if self.workspace!='compose':return
+        from lingfeng.ui.drum_roll import DrumRoll
+        if self.drum_window is None:self.drum_window=DrumRoll(self)
+        self.drum_window.load_block(block_id)
+        if self.drum_window.isMinimized():self.drum_window.showNormal()
+        else:self.drum_window.show()
+        self.drum_window.raise_()
+        self.drum_window.activateWindow()
+        self.update_transport_buttons()
+
     def bind_workspace_roll(self,roll):
+        if roll is not self.main_roll:
+            if roll is self.roll:surface,controls='melody',self.view_controls
+            elif roll is self.harmony_window.roll:surface,controls='harmony',self.harmony_window.view_controls
+            else:surface,controls=f'melody_{roll.melody_track}',self.melody_floats[roll.melody_track].view_controls
+            roll.attach_drum_lane(self)
+            for key,value in self.roll_lane_visibility[surface].items():
+                action=controls.panel_actions[key]
+                action.setChecked(value)
+                roll.set_panel(key,value)
+                action.toggled.connect(lambda shown,k=key,s=surface,r=roll:self.roll_lane_changed(r,s,k,shown))
         roll.verticalScrollBar().wheel_speed=self.roll_wheel_speed
         roll.measureSelectionRequested.connect(self.select_measure_contents)
         roll.elementSelection.connect(lambda kind:self.select_element(kind,roll))
@@ -271,7 +371,8 @@ class WorkspaceMixin:
     def update_view_menu(self):
         menu=self.visibility_button.menu()
         for action in list(menu.actions()):menu.removeAction(action)
-        for action in (self.compose_menu_actions if self.workspace=='compose' else self.score_view_actions.values()):menu.addAction(action)
+        panels=self.compose_menu_actions if self.workspace=='compose' else self.score_view_actions.values()
+        for action in (*panels,*self.view_preference_actions):menu.addAction(action)
 
     def set_score_panel_visible(self,key,visible):
         if key not in self.score_panel_state:return
@@ -322,11 +423,15 @@ class WorkspaceMixin:
         if key:
             menu.addAction(tr('悬浮当前选项卡'),lambda:self.toggle_score_panel_floating(key))
             menu.addAction(tr('关闭当前选项卡'),lambda:self.set_score_panel_visible(key,False));menu.addSeparator()
+            if key in ('melody','harmony'):
+                controls=self.view_controls if key=='melody' else self.harmony_window.view_controls
+                for track in ('chords','drums'):menu.addAction(controls.panel_actions[track])
+                menu.addSeparator()
         for key in self.score_pages:menu.addAction(self.score_panel_title(key),lambda k=key:self.show_score_panel(k))
         menu.exec(self.score_tabs.mapToGlobal(pos))
 
     def mount_panels(self,*args):
-        if not getattr(self,'workspace_ready',False) or self.mounting:return
+        if not getattr(self,'workspace_ready',False) or self.mounting or getattr(self,'switching_workspace',False):return
         self.mounting=True
         try:
             compose=self.workspace=='compose';show=lambda key:self.visibility_actions[key].isChecked()
@@ -340,13 +445,16 @@ class WorkspaceMixin:
             for widget in (self.melody_window,self.harmony_window,self.chord_lane):
                 if not isinstance(widget,FloatingPane) or not widget.isFloating():widget.hide()
             if compose:
-                for widget in (self.melody_window,self.chord_lane,self.harmony_window):
+                self.harmony_window.setFloating(True)
+                for widget in (self.melody_window,self.chord_lane):
                     if not isinstance(widget,FloatingPane) or not widget.isFloating():self.tracks.addWidget(widget)
                 self.melody_window.setVisible(self.melody_window.floating_visible and has_melody_tabs if self.melody_window.isFloating() else dock_melody)
-                self.harmony_window.setVisible(self.harmony_window.floating_visible if self.harmony_window.isFloating() else show('harmony'))
-                self.chord_lane.setVisible(show('chords'))
+                self.harmony_window.floating_visible=show('harmony')
+                self.harmony_window.setVisible(show('harmony'))
+                self.chord_lane.set_tracks(show('chords'),show('drums'))
+                self.chord_lane.setVisible(show('chords') or show('drums'))
                 self.navigator.setVisible(show('navigator'));self.timeline.setVisible(show('timeline'));self.score_tools.hide()
-                rolls_visible=(dock_melody and not self.melody_window.isFloating()) or (show('harmony') and not self.harmony_window.isFloating())
+                rolls_visible=dock_melody and not self.melody_window.isFloating()
                 self.compose_spacer.setVisible(not rolls_visible);self.compose_layout.setStretch(self.compose_layout.indexOf(self.tracks),1 if rolls_visible else 0)
                 self.compose_layout.setAlignment(self.timeline,Qt.AlignmentFlag.AlignTop)
             else:
@@ -358,17 +466,24 @@ class WorkspaceMixin:
             elif not compose and not self.score_panel_state['melody']['floating']:self.score_shared_layout.addWidget(self.melody_toolbar)
             else:self.melody_body_layout.insertWidget(1,self.melody_toolbar)
             self.melody_toolbar.setVisible(
-                (dock_melody or self.melody_window.isFloating() or show('harmony') and not self.harmony_window.isFloating()) if compose else
+                (dock_melody or self.melody_window.isFloating()) if compose else
                 (self.score_panel_state['melody']['floating'] or self.current_score_panel() in ('melody','harmony')))
             self.harmony_window.toolbar.setVisible(not linked or not compose and (self.score_panel_state['harmony']['floating'] or self.score_panel_state['melody']['floating']))
-            self.harmony_window.header.setVisible(compose and not self.harmony_window.isFloating())
+            self.harmony_window.header.hide()
             self.melody_float.setVisible(compose)
             self.melody_hide.setVisible(compose);self.harmony_window.hide_button.setVisible(compose)
             self.navigator.setVisible(show('navigator'))
-            self.shared_scroll.setVisible(compose and (show('timeline') or dock_melody and not self.melody_window.isFloating() or show('harmony') and not self.harmony_window.isFloating() or show('chords')))
+            self.shared_scroll.setVisible(compose and (show('timeline') or rolls_visible or show('chords') or show('drums')))
             for pane,roll in ((self.melody_window,self.roll),(self.harmony_window,self.harmony_window.roll)):
                 roll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff if compose and not pane.isFloating() else Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-                roll.external_ruler=compose and not pane.isFloating();roll.set_panel('chords',compose and pane is self.melody_window and pane.isFloating() and self.floating_melody_chords);roll.update_ranges();roll.refresh()
+                roll.external_ruler=compose and not pane.isFloating()
+                surface='melody' if roll is self.roll else 'harmony'
+                embedded=roll is self.roll and compose and not pane.isFloating()
+                for key,enabled in self.roll_lane_visibility[surface].items():
+                    show_row=enabled and not embedded
+                    if roll.panels[key]!=show_row:roll.set_panel(key,show_row)
+                roll.layout_panels()
+                roll.update_ranges();roll.refresh()
             self.melody_transport.setVisible(self.melody_window.isFloating() if compose else self.score_panel_state['melody']['floating']);self.harmony_window.transport_controls.setVisible(self.harmony_window.isFloating() if compose else self.score_panel_state['harmony']['floating'])
             self.melody_volume.setVisible(self.melody_window.isFloating() if compose else self.score_panel_state['melody']['floating']);self.harmony_window.volume_controls.setVisible(self.harmony_window.isFloating() if compose else self.score_panel_state['harmony']['floating'])
             self.score_footer.setVisible(not compose and self.score_tools.isFloating())
@@ -449,14 +564,37 @@ class WorkspaceMixin:
             window.raise_();window.activateWindow()
             (roll if floating else self.roll).setFocus()
 
+    def notify_arrangement_track(self,kind):
+        lane=self.chord_lane
+        if not (lane.show_drums if kind=='drums' else lane.show_chords):return
+        if lane.active_track!=kind:
+            lane.set_active_track(kind)
+            if getattr(self,'workspace_ready',False):self.refresh_track_highlights()
+
+    def choose_arrangement_track(self,kind):
+        if not self.arrangement_visibility.get(kind):
+            # Selecting a tab in a single-row layout switches the one displayed row.
+            for key in ('chords','drums'):
+                action=self.visibility_actions[key]
+                blocked=action.blockSignals(True);action.setChecked(key==kind);action.blockSignals(blocked)
+            self.visibility_changed(kind)
+        self.notify_arrangement_track(kind)
+
     def visibility_changed(self,key):
+        if key in ('chords','drums'):
+            self.arrangement_visibility={k:self.visibility_actions[k].isChecked() for k in ('chords','drums')}
+            self.mount_panels()
+            if getattr(self,'workspace_ready',False):
+                self.refresh_track_highlights()
+                if not getattr(self,'restoring_layout',False):self.save_preferences()
+            return
         if key in ('melody','harmony'):
             checked=self.visibility_actions[key].isChecked()
             if checked and not getattr(self,'restoring_layout',False):
                 if self.workspace!='compose':self.switch_workspace('compose')
                 action=self.visibility_actions[key];blocked=action.blockSignals(True);action.setChecked(True);action.blockSignals(blocked)
                 pane=self.melody_window if key=='melody' else self.harmony_window
-                pane.setFloating(False)
+                pane.setFloating(key=='harmony')
             self.chord_layout_changed()
         else:self.mount_panels()
 
@@ -472,7 +610,9 @@ class WorkspaceMixin:
     def show_roll_in_place(self,pane):
         """Reveal the roll in its current docked or floating location."""
         if self.workspace=='compose':
-            if pane is self.melody_window:
+            if pane is self.harmony_window:
+                self.visibility_actions['harmony'].setChecked(True)
+            elif pane is self.melody_window:
                 self.melody_view_actions[self.roll.melody_track].setChecked(True)
             elif pane.key.startswith('melody_'):
                 self.melody_view_actions[pane.track].setChecked(True)
@@ -483,16 +623,25 @@ class WorkspaceMixin:
         else:self.visibility_actions[pane.key].setChecked(True)
 
     def toggle_melody_lane(self,visible):
-        self.floating_melody_chords=bool(visible)
-        if self.workspace=='compose' and self.melody_window.isFloating():self.roll.set_panel('chords',visible)
-        self.update_chord_highlight()
+        self.melody_chords_action.setChecked(visible)
+
+    def focused_drum_lane(self):
+        from lingfeng.ui.drum_lane import DrumLane
+        focus=QApplication.focusWidget()
+        return focus if isinstance(focus,DrumLane) and focus.owner is self else None
+
+    def roll_lane_changed(self,roll,surface,key,enabled):
+        self.roll_lane_visibility[surface][key]=enabled
+        if surface=='melody':
+            self.floating_melody_chords=self.roll_lane_visibility[surface]['chords']
+            if self.workspace=='compose' and not self.melody_window.isFloating():roll.set_panel(key,False)
+        if getattr(self,'workspace_ready',False):
+            self.refresh_track_highlights()
+            if not getattr(self,'restoring_layout',False):self.save_preferences()
 
     def chord_layout_changed(self):
         if not getattr(self,'workspace_ready',False):return
         if self.workspace=='compose' and not getattr(self,'restoring_layout',False):
-            action=self.visibility_actions['chords'];blocked=action.blockSignals(True)
-            action.setChecked(not (self.visibility_actions['harmony'].isChecked() and not self.harmony_window.isFloating()))
-            action.blockSignals(blocked)
             for lane in (self.chord_lane,*(r.lane for r in self.editing_rolls())):lane.highlight_hover=''
         self.mount_panels()
 
@@ -507,6 +656,7 @@ class WorkspaceMixin:
         return None
 
     def update_chord_highlight(self):
+        self.refresh_track_highlights()
         for roll in (self.roll,*(pane.roll for pane in self.melody_floats.values() if pane.isFloating())):
             lane=self.nearest_chord_lane(roll)
             highlights=lane.highlight_ids|({lane.highlight_hover} if lane.highlight_hover else set()) if lane else set()
@@ -570,15 +720,16 @@ class WorkspaceMixin:
         if not getattr(self,'workspace_ready',False) or self.auto_follow or getattr(self,'restoring_layout',False):return
         tick=self.transport.position() if self.transport.playing else self.playhead
         main=self.is_main_view(source)
+        drum_grid=source is getattr(self.drum_window,'grid',None)
         if source is self.score_view:
             visible=source.isVisible() and source.bar_visible(tick)
-        elif source in self.editing_rolls() and source is not self.main_roll:
+        elif drum_grid or (source in self.editing_rolls() and source is not self.main_roll):
             # A score elsewhere in the same window must not re-enable a roll
             # whose user has deliberately browsed beyond the playhead.
             visible=source.isVisible() and source.tick_visible(tick)
         else:visible=self.main_cursor_visible(tick) if main else source.isVisible() and source.tick_visible(tick)
         if visible:return
-        linked=main or any(r is source and sync.isChecked() for _,r,sync,_ in self.view_panes())
+        linked=drum_grid or main or any(r is source and sync.isChecked() for _,r,sync,_ in self.view_panes())
         if linked:self.follow_playhead.setChecked(False)
         else:
             for _,roll,_,controls in self.view_panes():
@@ -630,16 +781,35 @@ class WorkspaceMixin:
             self.score_view.canvas.grid=source.grid;self.score_view.canvas.grid_bars=source.grid_bars
         finally:self.syncing_grid=False
 
-    def follow_views(self,tick):
+    def locate_follow_cursor(self,checked,control=None):
+        if not checked:return
+        # A user click locates the cursor; restoring checkbox state must leave cameras alone.
+        source=self.main_roll
+        for _,roll,sync,controls in self.view_panes():
+            if controls.follow is control and not self.is_main_view(roll) and not sync.isChecked():
+                source=roll
+                break
+        tick=self.transport.position() if self.transport.playing else self.playhead
+        self.follow_views(max(0,min(self.project.end-1,tick)),source=source)
+
+    def follow_views(self,tick,*,source=None):
+        shared=source is None or source is self.main_roll
         self.auto_follow=True
         try:
-            if self.follow_playhead.isChecked():
+            if shared and self.follow_playhead.isChecked():
                 roll=self.docked_roll()
                 if (self.workspace=='compose' or roll is not self.main_roll) and not roll.tick_visible(tick):roll.ensure_tick(tick)
-                if self.workspace=='score' and not self.score_view.manual_navigation_active and not self.score_view.bar_visible(tick):self.score_view.locate_tick(tick)
+                if self.workspace=='score':
+                    score=self.score_view
+                    reveal=(not score.tick_visible(tick) if source is not None else
+                            not score.manual_navigation_active and not score.bar_visible(tick))
+                    if reveal:score.locate_tick(tick)
             for _,roll,sync,controls in self.view_panes():
+                if source is not None and roll is not source and not (shared and sync.isChecked()):continue
                 pane=self.roll_pane(roll)
                 if pane.isFloating() and pane.isVisible() and controls.follow.isChecked() and not roll.tick_visible(tick):roll.ensure_tick(tick)
+            if shared and self.drum_window and self.drum_window.isVisible() and self.drum_window.transport_controls.follow.isChecked():
+                self.drum_window.grid.ensure_project(tick)
         finally:self.auto_follow=False
 
     def audition_chord(self,cid):
@@ -661,6 +831,12 @@ class WorkspaceMixin:
             bar=self.main_roll.horizontalScrollBar();self.shared_scroll.blockSignals(True);self.shared_scroll.setRange(bar.minimum(),bar.maximum());self.shared_scroll.setPageStep(max(1,self.timeline.width()-KEY_W));self.shared_scroll.setValue(bar.value());self.shared_scroll.blockSignals(False)
         primary=self.docked_roll();self.timeline.roll=primary;self.navigator.editor=primary;self.chord_lane.editor=primary
         self.navigator.update_height()
+        if not self.drum_lane.isHidden():self.drum_lane.update()
+        if self.drum_window is not None and self.drum_window.isVisible():
+            if self.workspace!='compose':self.drum_window.hide()
+            else:
+                if self.drum_window.shown_project is not self.project:self.drum_window.refresh()
+                self.drum_window.arrangement.sync_camera()
         if primary is not self.main_roll:
             self.main_roll.panels['ruler']=primary.panels['ruler']
         self.timeline.setFixedHeight(primary.bar_ruler_height+RULER_TIME_H)
@@ -742,16 +918,18 @@ class WorkspaceMixin:
         if not getattr(self,'workspace_ready',False) or getattr(self,'selecting_elements',False):return
         self.selecting_elements=True
         try:
+            if kind!='drums' and self.drum_lane.selected:
+                self.drum_lane.selected=set()
             if kind!='chords' and getattr(self,'chord_move_session',None):self.clear_chord_move_session()
             chord_changed=False
             for r in self.editing_rolls():
-                if kind=='chords' and (r.selected_ids or r.selected_note):
+                if kind in ('chords','drums') and (r.selected_ids or r.selected_note):
                     r.selected_ids.clear();r.selected_note='';r.refresh_note_selection(notify=False)
-                elif kind!='chords' and (r.selected_chords or r.selected_chord or r.hovered_chord):
+                if kind!='chords' and (r.selected_chords or r.selected_chord or r.hovered_chord):
                     r.selected_chords.clear();r.selected_chord='';r.hovered_chord='';chord_changed=True
-            if kind=='chords':
+            if kind in ('chords','drums'):
                 for ids,_,_ in self.melody_track_state.values():ids.clear()
-            if kind=='notes':
+            if kind in ('notes','drums'):
                 for lane in (self.chord_lane,*(roll.lane for roll in self.editing_rolls())):
                     if chord_changed or lane.highlight_ids or lane.highlight_hover:
                         lane.highlight_ids.clear();lane.highlight_hover='';lane.update();lane.velocity_lane.update()
@@ -772,6 +950,14 @@ class WorkspaceMixin:
     def chord_command(self,command,payload,source=None):
         from lingfeng.music.chord_operations import blank_chord, change_chords, split_chords, merge_chords, move_chords, ChordClipboard
         source=source or self.active_roll()
+        if command in ('catalog_chords','catalog_rhythms'):
+            from lingfeng.ui.chord_library import ChordLibraryDialog
+            if len(payload)!=1:return
+            dialog=ChordLibraryDialog(self,command.removeprefix('catalog_'),target_id=next(iter(payload)),source=source)
+            dialog.exec()
+            dialog.deleteLater()
+            self.restore_dialog_origin(source.window(),source)
+            return
         if command=='quality_picker':
             from PySide6.QtWidgets import QDialog
             from lingfeng.ui.chord_settings_dialog import ChordQualityPickerDialog
@@ -908,7 +1094,6 @@ class WorkspaceMixin:
         chord=ordered[(max(current)+1)%len(ordered)]
         focus=QApplication.focusWidget();lane=focus if isinstance(focus,ChordLane) else self.chord_source_lane(roll)
         lane.selection_event({chord.id});roll.edit_target='chords';roll.ensure_tick(chord.start);self.update_shared_views()
-        self.audition_chord(chord.id);self.transport.end_audition(True)
 
     def open_score_roll(self,role,tick):
         if role in self.lyric_panels:
@@ -973,14 +1158,16 @@ class WorkspaceMixin:
         if compose and self.melody_window.isFloating():title=compose_title
         elif not compose and self.score_panel_state['melody']['floating']:title=score_title
         if self.melody_tabs.parentWidget() is not title:
-            alignment=Qt.AlignmentFlag.AlignBottom if title is self.melody_header else Qt.AlignmentFlag(0)
-            title.layout().insertWidget(0,self.melody_tabs,0,alignment)
+            title.layout().insertWidget(0,self.melody_tabs,0,Qt.AlignmentFlag.AlignBottom)
         show_tabs=len(available)>1
         self.melody_tabs.setVisible(show_tabs)
         self.melody_header.setVisible(title is self.melody_header)
         self.melody_header.update()
         self.refresh_melody_title()
-        for floating in (compose_title,score_title):floating.caption.setVisible(title is not floating or not show_tabs)
+        for floating in (compose_title,score_title):
+            joined=title is floating and show_tabs
+            floating.layout().setContentsMargins(8,2,2,0 if joined else 2)
+            floating.caption.setVisible(not joined)
 
     def refresh_melody_title(self):
         available=[track for track in (0,1) if self.melody_tabs.isTabVisible(track)]
@@ -1035,7 +1222,9 @@ class WorkspaceMixin:
         if target=='chords':
             lane=self.harmony_window.roll.lane if self.workspace=='score' else self.chord_lane
             if self.workspace=='score':self.show_score_panel('harmony')
-            else:self.visibility_actions['chords'].setChecked(True)
+            else:
+                self.visibility_actions['chords'].setChecked(True)
+                self.chord_lane.show_track(0)
             ids={c.id for c in self.project.chords if overlaps(c.start,c.start+1)}
             if not ids:self.select_element('chords',lane.editor)
             lane.selection_event(ids)

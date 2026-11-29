@@ -48,7 +48,7 @@ class CameraPanTests(unittest.TestCase):
         APP.processEvents();QTest.qWait(5);APP.processEvents()
 
     def test_two_axis_pan_does_not_rebuild_music_or_pitch_ranges(self):
-        w=self.w;r=w.roll;r.horizontalScrollBar().setValue(200);r.verticalScrollBar().setValue(500)
+        w=self.w;w.harmony_window.sync.setChecked(True);r=w.roll;r.horizontalScrollBar().setValue(200);r.verticalScrollBar().setValue(500)
         r.selected_ids={r.notes[0].id};r.refresh();self.settle()
         before=copy.deepcopy(w.project.to_dict());selection=(copy.deepcopy(r.selection),set(r.selected_ids));history=(len(w.undo_history),len(w.redo_history),w.dirty)
         revisions=[roll.paint_revision for roll in (w.main_roll,w.roll,w.harmony_window.roll)]

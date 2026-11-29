@@ -71,6 +71,8 @@ class HistoryMixin:
     def edit_surface(self,widget):
         if not isinstance(widget,QWidget) or not getattr(self,'workspace_ready',False):return None
         def within(parent):return widget is parent or parent.isAncestorOf(widget)
+        if within(self.drum_lane):return 'drums'
+        if self.drum_window is not None and within(self.drum_window):return 'drum_roll'
         if within(self.chord_lane):return 'chords'
         if within(self.timeline):return 'timeline'
         if within(self.harmony_window):return 'harmony'
@@ -96,6 +98,14 @@ class HistoryMixin:
             if editor.role=='melody':roll=editor
         notes=roll.selected_notes();chords=[c for c in self.project.chords if c.id in roll.selected_chords]
         tick=min((n.start for n in notes or chords),default=roll.position_tick())
+        if surface in ('drums','drum_roll'):
+            window=self.drum_window
+            return dict(surface=surface,workspace=workspace,tick=self.drum_lane.cursor,
+                        blocks=set(self.drum_lane.selected),block=window.block_id if window else None,
+                        hits=set(window.grid.selected) if window else set(),cell=window.selection if window else None)
+        if surface in ('melody','harmony') and roll.edit_target=='drums' and roll.drum_lane is not None:
+            return dict(surface=surface,workspace=workspace,target='drums',tick=roll.drum_lane.cursor,
+                        blocks=set(roll.drum_lane.selected),notes=set(),chords=set(),melody_track=roll.melody_track)
         return dict(surface=surface,workspace=workspace,tick=tick,notes=set(roll.selected_ids),
                     chords=set(roll.selected_chords),target=roll.edit_target,melody_track=roll.melody_track if surface=='melody' else self.roll.melody_track)
 
@@ -133,8 +143,24 @@ class HistoryMixin:
             pane=self.roll_pane(melody) if surface=='melody' else self.harmony_window
             self.show_roll_in_place(pane)
             window=pane if pane.isFloating() else self
+        elif surface in ('drums','drum_roll'):
+            if surface=='drums':
+                self.visibility_actions['drums'].setChecked(True)
+                self.chord_lane.show_track(1)
+            self.drum_lane.selected={key for key in location['blocks'] if self.drum_lane.block(key) is not None}
+            self.drum_lane.cursor=min(location['tick'],self.project.end-1)
+            self.drum_lane.update()
+            focus=self.drum_lane
+            if surface=='drum_roll':
+                self.open_drum_roll(location['block'])
+                window=self.drum_window;focus=window.grid
+                focus.selected=location.get('hits',set()).intersection(focus.hits)
+                cell=location.get('cell')
+                if cell and 0<=cell[0]<self.project.end and cell[1] in focus.pitches:window.select_cell(cell)
+                focus.update_selection()
         elif surface in ('chords','timeline'):
             self.visibility_actions[surface].setChecked(True)
+            if surface=='chords':self.chord_lane.show_track(0)
             focus=self.chord_lane if surface=='chords' else self.timeline
         if surface in ('melody','harmony','chords','timeline'):
             roll=self.harmony_window.roll if surface=='harmony' else self.docked_roll() if surface in ('chords','timeline') else melody
@@ -143,6 +169,11 @@ class HistoryMixin:
             roll.selected_ids=location['notes']&{n.id for n in roll.notes};roll.selected_note=next(iter(roll.selected_ids),'')
             if location['target']=='chords':
                 self.chord_selection(location['chords']&{c.id for c in self.project.chords},roll)
+            elif location['target']=='drums' and roll.drum_lane is not None:
+                focus=roll.drum_lane
+                focus.selected={key for key in location.get('blocks',()) if focus.block(key)}
+                focus.cursor=location['tick']
+                roll.edit_target='drums';roll.activate_track('drums')
             if not preserve_view:roll.ensure_tick(min(location['tick'],self.project.end-1))
             roll.refresh()
         elif surface=='score' and not self.transport.playing:self.score_view.locate_tick(location['tick'])
@@ -156,7 +187,8 @@ class HistoryMixin:
         if not history:return
         state=history.pop();location=getattr(state,'location',None)
         view=self.history_roll_view(location)
-        opposite.append(HistoryState(self.project.to_dict(),location,opposite[-1] if opposite else state))
+        return_location=self.history_location('drum_roll') if location and location.get('surface')=='drum_roll' and self.drum_window else location
+        opposite.append(HistoryState(self.project.to_dict(),return_location,opposite[-1] if opposite else state))
         playing=self.transport.playing;tick=self.transport.position() if playing else self.playhead
         self.project=Project.from_dict(state);self.dirty=True
         if playing:self.transport.revise(self.project)

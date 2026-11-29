@@ -140,5 +140,23 @@ class MarqueeTests(unittest.TestCase):
         QTest.mousePress(lane,Qt.MouseButton.LeftButton,pos=a);QTest.qWait(310);QTest.mouseMove(lane,b);QTest.mouseRelease(lane,Qt.MouseButton.LeftButton,pos=b)
         self.assertEqual((changed[0].start,changed[0].end),(480,2880))
 
+    def test_off_grid_chord_edges_can_return_to_original_length(self):
+        chord=Chord(1090,390,48)
+        self.p.chords=[chord];self.roll.grid=480;self.roll.set_project(self.p)
+        APP.processEvents();lane=self.roll.lane
+        changed=[];self.roll.chordMoved.connect(changed.append)
+        for edge,inset,direction in [(chord.start,7,-1),(chord.end,-7,1)]:
+            with self.subTest(edge=edge):
+                press=QPoint(round(lane.x_at(edge))+inset,30)
+                away=press+QPoint(50*direction,0)
+                QTest.mousePress(lane,Qt.MouseButton.LeftButton,pos=press);lane.begin_resize()
+                QTest.mouseMove(lane,away)
+                self.assertGreater(lane.preview.duration,chord.duration)
+                QTest.mouseMove(lane,press)
+                self.assertEqual((lane.preview.start,lane.preview.end),(chord.start,chord.end))
+                # Qt can deliver the final position only in the release event.
+                QTest.mouseMove(lane,away);QTest.mouseRelease(lane,Qt.MouseButton.LeftButton,pos=press)
+                self.assertFalse(changed)
+
 
 if __name__=='__main__':unittest.main()

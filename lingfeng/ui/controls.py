@@ -18,9 +18,14 @@ def import_bar_control(project,bar_index):
 class IconButton(QToolButton):
     activated=Signal()
     doubleActivated=Signal()
-    def __init__(self,kind,parent=None):
+    def __init__(self,kind,parent=None,*,tab_action=False):
         super().__init__(parent);self.kind=kind;self.suppress_release=False
-        self.setFixedSize(38,34);self.setText('');self.setIconSize(self.size())
+        self.tab_action=tab_action
+        if tab_action:
+            self.setObjectName('tabAction')
+            self.setFixedSize(28,25)
+        else:self.setFixedSize(38,34)
+        self.setText('');self.setIconSize(self.size())
         self.click_timer=QTimer(self);self.click_timer.setSingleShot(True)
         self.clicked.connect(self.dispatch);self.set_kind(kind)
     def set_kind(self,kind):
@@ -40,6 +45,8 @@ class IconButton(QToolButton):
         ink=color('#FFFFFF',False) if self.objectName()=='play' else color('#34465E')
         p.setPen(QPen(ink,1.8,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap,Qt.PenJoinStyle.RoundJoin));p.setBrush(ink)
         x,y=self.width()/2,self.height()/2
+        if self.tab_action:
+            p.translate(x,y);p.scale(.78,.78);p.translate(-x,-y)
         if self.kind=='play':p.drawPolygon(QPolygonF([QPointF(x-4,y-7),QPointF(x+7,y),QPointF(x-4,y+7)]))
         elif self.kind=='pause':p.drawRoundedRect(QRectF(x-6,y-7,3,14),1,1);p.drawRoundedRect(QRectF(x+3,y-7,3,14),1,1)
         elif self.kind=='replay':
@@ -194,7 +201,7 @@ class RollViewControls(QWidget):
         self.height.currentIndexChanged.connect(roll.set_row_height);layout.addWidget(self.height)
         self.options=IconButton('options');self.options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.menu=QMenu(self.options);self.visibility_menu=QMenu(tr('显示与隐藏'),self.menu);self.visibility_action=self.menu.addMenu(self.visibility_menu);menu=self.visibility_menu;self.panel_actions={}
-        for key,label in [('velocity',tr('力度窗格')),('chords',tr('和弦轨')),('ruler',tr('标尺详细信息')),('navigator',tr('导航器'))]:
+        for key,label in [('velocity',tr('力度窗格')),('chords',tr('和弦轨')),('drums',tr('节奏轨')),('ruler',tr('标尺详细信息')),('navigator',tr('导航器'))]:
             action=menu.addAction(label);action.setCheckable(True);action.setChecked(roll.panels[key]);self.panel_actions[key]=action
             action.toggled.connect(lambda value,k=key:roll.set_panel(k,value))
         self.options.setMenu(self.menu)

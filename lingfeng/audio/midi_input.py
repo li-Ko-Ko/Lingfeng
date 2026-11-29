@@ -180,4 +180,11 @@ class MidiInputDialog(QDialog):
             self.target.addItem(project.melody_name(track) if project else tr(f'旋律卷帘 {track+1}'),role)
         self.target.addItem(tr('和弦'),'chords');self.target.setCurrentIndex(self.target.findData(controller.target));row=QHBoxLayout();row.addWidget(QLabel(tr('录入轨道')));row.addWidget(self.target,1);box.addLayout(row)
         self.enabled=QCheckBox(tr('启用 MIDI 键盘录入'));self.enabled.setChecked(controller.enabled);box.addWidget(self.enabled)
+        self.notice=QLabel();self.notice.setWordWrap(True);box.addWidget(self.notice)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);box.addWidget(buttons)
+
+    def accept(self):
+        if self.enabled.isChecked() and self.device.currentData() is None:
+            self.notice.setText(tr('请连接 MIDI 键盘并刷新设备列表。'))
+            return
+        super().accept()

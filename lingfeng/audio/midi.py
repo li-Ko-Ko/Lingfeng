@@ -4,9 +4,9 @@ import struct
 import json
 import zipfile
 from lingfeng.music.model import MELODY_NAMES, PPQ, pitch_name
-from lingfeng.audio.events import INSTRUMENT_CHANNEL
+from lingfeng.audio.events import DRUM_CHANNEL, INSTRUMENT_CHANNEL
 
-EXPORT_ROLES = ('melody','instrument','chords')
+EXPORT_ROLES = ('melody','instrument','chords','drums')
 
 
 def selected_roles(which):
@@ -34,11 +34,12 @@ def meta(kind, text):
     return bytes([0xFF, kind]) + vlq(len(data)) + data
 
 
-def project_tracks(project, melody=True, harmony=True, *, instrument=None):
+def project_tracks(project, melody=True, harmony=True, *, instrument=None, drums=True):
     if melody:yield 0,'melody',project.notes
     if harmony:yield 1,'chords',project.harmony_notes()
     if instrument is None:instrument=melody and bool(project.instrument_notes)
     if instrument:yield INSTRUMENT_CHANNEL,'instrument',project.instrument_notes
+    if drums and project.drum_blocks:yield DRUM_CHANNEL,'drums',project.drum_hits()
 
 
 def export_tracks(project, which):
@@ -46,7 +47,15 @@ def export_tracks(project, which):
     roles=selected_roles(which)
     has_instrument=project.instrument_notes or project.notation.get('instrument_lyric_events')
     return project_tracks(project,'melody' in roles,'chords' in roles,
-                          instrument='instrument' in roles and (which!='both' or bool(has_instrument)))
+                          instrument='instrument' in roles and (which!='both' or bool(has_instrument)),
+                          drums='drums' in roles)
+
+
+def track_window(role, notes, start, end):
+    """Carry pitched sustains into a range. A drum attack belongs to its onset."""
+    from lingfeng.music.note_operations import window_notes
+    if role=='drums':notes=(note for note in notes if note.start>=start)
+    return window_notes(notes,start,end)
 
 
 def event_list(project, melody=True, harmony=True):
@@ -70,7 +79,7 @@ def track_bytes(events, end):
 
 
 def _track_names(project):
-    names={'melody':'Melody','instrument':'Ins Melody','chords':'Chords'}
+    names={'melody':'Melody','instrument':'Ins Melody','chords':'Chords','drums':'Drums'}
     for index,role in enumerate(('melody','instrument')):
         if project.melody_names[index]!=MELODY_NAMES[index]:
             names[role]=project.melody_names[index]
@@ -81,7 +90,6 @@ def export_midi(project, path, which='both', start=0, end=None):
     project.validate()
     end=project.end if end is None else end
     if not 0<=start<end<=project.end:raise ValueError('导出范围无效。')
-    from lingfeng.music.note_operations import window_notes
     conductor = [(0, -3, meta(3, project.title)),
                  (0, -2, meta(0x51, round(60_000_000 / project.bpm).to_bytes(3, 'big')))]
     last_meter = None
@@ -93,8 +101,9 @@ def export_midi(project, path, which='both', start=0, end=None):
         if meter != last_meter or tick<=start:
             conductor.append((max(0,tick-start), -1, meta(0x58, bytes([meter[0], {2:1,4:2,8:3,16:4}[meter[1]], 24, 8]))))
             last_meter = meter
-        if measure.section and tick>=start:
-            conductor.append((tick-start, 0, meta(6, measure.section)))
+    for name,tick,_ in project.section_tick_ranges():
+        if start<=tick<end:
+            conductor.append((tick-start, 0, meta(6, name)))
     for c in project.contexts:
         if c.start<end and c.end>start:conductor.append((max(0,c.start-start), 0, meta(1, f'1={pitch_name(c.tonic)};mode={c.mode}')))
     tracks = [track_bytes(conductor, end-start)]
@@ -103,7 +112,7 @@ def export_midi(project, path, which='both', start=0, end=None):
         name=names[role];program=project.audio_for(role)['program']
         messages = [(0, -3, meta(3, name)), (0, -2, bytes([0xC0 | channel, program]))]
         messages.append((0,-2,bytes([0xB0|channel,7,project.volume_for(role)])))
-        for n in window_notes(notes,start,end):
+        for n in track_window(role,notes,start,end):
             messages.append((n.start,1,bytes([0x90|channel,n.pitch,n.velocity])))
             messages.append((n.end,0,bytes([0x80|channel,n.pitch,0])))
         if role in ('melody','instrument'):
@@ -111,7 +120,7 @@ def export_midi(project, path, which='both', start=0, end=None):
             for lyric in lyric_events(lyric_track(project,int(channel==INSTRUMENT_CHANNEL))):
                 if lyric.get('kind') not in ('rap','rap_note') and lyric['text'] and start<=lyric['tick']<end:
                     messages.append((lyric['tick']-start, -1, meta(5, lyric['text'])))
-        else:
+        elif role=='chords':
             for chord in project.chords:
                 from lingfeng.music.chord_operations import roman_label
                 if chord.start<end and chord.end>start:messages.append((max(0,chord.start-start),-1,meta(6,chord.name+' | '+roman_label(project,chord))))
@@ -127,6 +136,7 @@ def export_daw_bundle(project,path,which='both'):
     parts=[(channel,role) for channel,role,_ in export_tracks(project,which)]
     stems=[('01_Melody.mid','melody'),('02_Chords.mid','chords')]
     if any(role=='instrument' for _,role in parts):stems.append(('03_Instrument.mid','instrument'))
+    if any(role=='drums' for _,role in parts):stems.append(('04_Drums.mid','drums'))
     stems=[(name,role) for name,role in stems if any(role==selected for _,selected in parts)]
     description=', '.join(filename for filename,_ in stems)
     audio={role:project.audio_for(role) for _,role in parts}

@@ -8,6 +8,8 @@ import bisect
 from PySide6.QtCore import Qt, QRectF, QPointF, QMarginsF
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPainterPath, QPainterPathStroker, QPdfWriter, QPageSize, QPageLayout,QTransform
 from lingfeng.music.model import PPQ, MODES, Note, spelling, pitch_name, FONT_SIZE_MAX, MELODY_NAMES
+from lingfeng.music.quantization import GRID_DENOMINATORS
+from lingfeng.music.drums import CUE_PIECES, CUE_LABELS
 from lingfeng.ui.fonts import ensure_fonts
 from lingfeng.ui.theme import color as theme_color
 from lingfeng.platform.i18n import tr
@@ -31,7 +33,8 @@ RHYTHM_TOLERANCE=2
 # traditional voice placement, never note lengths or performed polyphony.
 LEGATO_TAIL_MAX=PPQ//8
 LEGATO_TAIL_FRACTION=4
-RHYTHM_VALUES=(3840,2880,1920,1440,960,720,640,480,360,320,240,180,160,120,90,80,60,45,40,30)
+TRIPLET_VALUES=tuple(8*PPQ//(3*d) for d in GRID_DENOMINATORS)
+RHYTHM_VALUES=tuple(sorted({3840,2880,1920,1440,960,720,480,360,240,180,120,90,60,45,30,*TRIPLET_VALUES},reverse=True))
 TRADITIONAL_BEAT_GAP=.75
 TRADITIONAL_ROW_GAP=8.
 SYMBOL_PADDING=1.5
@@ -39,6 +42,9 @@ RHYTHM_DOT_CLEARANCE=.6
 CIRCLE_RADIUS_X=10.
 CIRCLE_RADIUS_Y=12.
 CIRCLE_PEN_WIDTH=.95
+DRUM_CUES={pitch:CUE_LABELS[piece] for pitch,piece in CUE_PIECES.items()}
+DRUM_CUE_LABELS=tuple(CUE_LABELS.values())
+DRUM_CUE_ROW=12
 
 
 def is_chord_tone(project,pitch,tick):
@@ -76,7 +82,7 @@ def rhythm_parts(start, duration):
         if any(abs(duration-value)<=RHYTHM_TOLERANCE for value in RHYTHM_VALUES):
             result.append((start,duration));break
         # Preserve simple offbeat syncopation; nonstandard remainders remain exact.
-        length = next((v for v in RHYTHM_VALUES if v <= duration), duration)
+        length = next((v for v in RHYTHM_VALUES if 30 <= v <= duration), duration)
         result.append((start, length)); start += length; duration -= length
     return result
 
@@ -192,7 +198,7 @@ def rhythm_style(ticks):
     ticks=next((v for v in RHYTHM_VALUES if abs(ticks-v)<=RHYTHM_TOLERANCE),ticks)
     dotted = ticks in (2880,1440,720,360,180,90,45)
     base = ticks * 2 // 3 if dotted else ticks
-    triplet = base in (640,320,160,80,40)
+    triplet = base in TRIPLET_VALUES
     if triplet:
         base = base * 3 // 2
     underlines = max(0, round(math.log2(PPQ/base))) if base < PPQ else 0
@@ -310,6 +316,11 @@ class System:
     lyric_lanes: dict=field(default_factory=dict)
     onset_extents: dict=field(default_factory=dict)
     unisons: set=field(default_factory=set)
+    drum_rows: tuple=()
+
+    @property
+    def drum_height(self):
+        return len(self.drum_rows)*DRUM_CUE_ROW
 
     def voice(self,fragment):
         return self.voices.get(fragment.note.id,self.track_voices.get(fragment.track,0)) if fragment.note else self.track_voices.get(fragment.track,0)
@@ -348,6 +359,12 @@ class ScoreLayout:
         self.hit_chords = []
         self.hit_times=[];self.hit_symbols=[];self.dark=False;self.tie_paths=[];self.rest_positions=[];self.symbol_marks=[];self.lyric_positions=[];self.symbol_boxes=[];self.unpitched_positions=[]
         self.time_hits_by_bar={};self.starts=project.starts
+        self.drum_cues={}
+        for hit in project.drum_hits() if project.notation.get('show_drums',True) else ():
+            label=DRUM_CUES.get(hit.pitch)
+            if label and 0<=hit.start<self.starts[-1]:
+                bar=bisect.bisect_right(self.starts,hit.start)-1
+                self.drum_cues.setdefault(bar,{}).setdefault(hit.start,set()).add(label)
         self.pages = 1;self.glyph_scale=1;self.glyph_sizes=[];self.engraving_cache={};self.width_cache={};self.rhythm_adjustments={}
         self.traditional_grids={};self.cell_width_cache={};self.fragment_cache={};self.spacing_fragments={};self.fragment_systems={};self.ink_text_cache={};self.dot_ink_cache={}
         self.tuplet_groups=[];self.tuplet_marks=[];self.fragment_tuplets={};self.manual_slur_paths=[]
@@ -358,7 +375,7 @@ class ScoreLayout:
         """Group original rhythmic attacks before beat/context spelling splits."""
         source={}
         def value(duration):
-            return next((v for v in RHYTHM_VALUES if abs(duration-v)<=RHYTHM_TOLERANCE and rhythm_style(v)[2]),None)
+            return next((v for v in TRIPLET_VALUES if abs(duration-v)<=RHYTHM_TOLERANCE),None)
         for note in p.notes:
             unit=source.setdefault((note.start,note.end),dict(start=note.start,end=note.end,source_ids=[],rest=False))
             unit['source_ids'].append(note.id)
@@ -368,22 +385,38 @@ class ScoreLayout:
         units=sorted(source.values(),key=lambda u:(u['start'],u['end']))
         for index,unit in enumerate(units):unit.update(token=index,value=value(unit['end']-unit['start']))
         groups=[];used=set()
-        def add(run):
+        def add(run,subdivision=None):
             if not any(not u['rest'] for u in run):return
             ident=f"tuplet:{track}:{run[0]['start']}:{run[-1]['end']}:{len(groups)}"
-            groups.append(dict(id=ident,start=run[0]['start'],end=run[-1]['end'],duration=run[0]['value'],
-                source_ids=tuple(ident for unit in run for ident in unit['source_ids']),units=tuple(run),complete=len(run)==3,track=track))
+            groups.append(dict(id=ident,start=run[0]['start'],end=run[-1]['end'],duration=subdivision or run[0]['value'],
+                source_ids=tuple(ident for unit in run for ident in unit['source_ids']),units=tuple(run),complete=subdivision is not None or len(run)==3,track=track))
             used.update(u['token'] for u in run)
-        # Full runs of three real attacks take precedence over a preceding
-        # triplet-sized rest; that rest must not steal the first group member.
-        run=[]
-        def complete_run():
-            while len(run)>=3:add(run[:3]);del run[:3]
-        for unit in units:
-            if not unit['value'] or (run and (unit['value']!=run[-1]['value'] or not 0<=unit['start']-run[-1]['end']<=RHYTHM_TOLERANCE)):
-                complete_run();run=[]
-            if unit['value']:run.append(unit)
-        complete_run()
+        # Resolve full groups from left to right before considering rests. A
+        # later run of equal notes must not take the last pulse of a split group.
+        def full_group(index,pulse):
+            members=[]
+            ticks=0
+            for unit in units[index:index+5]:
+                length=unit['value']
+                if length not in (pulse,pulse//2) or ticks%pulse+length>pulse:break
+                if members and not 0<=unit['start']-members[-1]['end']<=RHYTHM_TOLERANCE:break
+                ticks+=length
+                members.append(unit)
+                if ticks==3*pulse:return members
+            return []
+
+        index=0
+        while index<len(units):
+            length=units[index]['value']
+            members=[]
+            if length:
+                for pulse in (length,length*2):
+                    if pulse in TRIPLET_VALUES:
+                        members=full_group(index,pulse)
+                        if members:
+                            add(members,pulse)
+                            break
+            index+=len(members) or 1
         anchors=sorted({*p.starts,*[tick for bar in range(len(p.measures)) for tick in range(p.starts[bar],p.starts[bar+1],PPQ*4//p.measures[bar].denominator)]})
         cursor=0;gaps=[]
         for unit in units:
@@ -484,7 +517,7 @@ class ScoreLayout:
             if p.notation['lyrics'] and p.notation.get(key,True) else []
             for track,key in enumerate(('show_melody_lyrics','show_instrument_lyrics'))
         )
-        self.attack_ticks=tuple(sorted({*self.chord_attacks,
+        self.attack_ticks=tuple(sorted({*self.chord_attacks,*(tick for bar in self.drum_cues.values() for tick in bar),
             *(note.start for melody in self.melodies for note in melody.notes),
             *(event['tick'] for lyrics in self.track_lyrics for event in lyrics if event.get('kind')=='rap')
         }))
@@ -510,9 +543,11 @@ class ScoreLayout:
             tracks=self.row_tracks(bars)
             row_lyrics=[e for e in self.lyrics if not e.get('skip') and e.get('text') and any(p.starts[b]<=e['tick']<p.starts[b+1] for b in bars)]
             has_chords=any(not c.empty and any(c.start<p.starts[b+1] and p.starts[b]<c.end for b in bars) for c in p.chords)
+            drum_parts={part for bar in bars for parts in self.drum_cues.get(bar,{}).values() for part in parts}
+            drum_rows=tuple(part for part in DRUM_CUE_LABELS if part in drum_parts)
             # Legacy one-melody scores still express a wholly empty line as
             # rests. A chord/lyric-only line needs only its existing content.
-            displayed=tracks or (() if self.show_melody_colors or row_lyrics or has_chords or not p.notation.get('show_melody',True) else (0,))
+            displayed=tracks or (() if self.show_melody_colors or row_lyrics or has_chords or drum_rows or not p.notation.get('show_melody',True) else (0,))
             fragments={bar:self.bar_fragments(bar,displayed) for bar in bars}
             notes=[f for bar in bars for f in fragments[bar] if f.pitch is not None]
             used=sorted({f.pitch for f in notes});tonic=p.context_at(p.starts[bars[0]]).tonic
@@ -554,6 +589,7 @@ class ScoreLayout:
             if any(c['kind']!='repeat' and set(bars)&set(range(c['start'],c['end'])) for c in compressions):extra+=24
             context_height=max((len(self.context_labels(b)) for b in bars),default=0)*22*header_scale
             clearance=max(0,max((self.vertical_extents(f)[0] for f in notes),default=34)*p.notation.get('font_size',15)/15-30)
+            context_height+=len(drum_rows)*DRUM_CUE_ROW
             extra+=context_height+clearance
             bottom_count=max((sum(1 for a in lower if p.starts[b]<=a['start']<p.starts[b+1]) for b in bars),default=0)
             if any(c['kind']!='repeat' and set(bars)&set(range(c['start'],c['end'])) for c in compressions):bottom_count+=2
@@ -571,6 +607,7 @@ class ScoreLayout:
             weights=[self.bar_spacing_weight(b,fragments[b]) for b in bars]
             widths=[available*w/sum(weights) for w in weights]
             system=System(bars,fragments,grid,y,height,page,widths,boundaries,tonic,gap,scale,voices,layout_scale,extra,grid_bottom,lyric_rows)
+            system.drum_rows=drum_rows
             system.tracks=tracks;system.track_voices=track_voices;system.lyric_lanes=lyric_lanes
             if len(tracks)>1 and style!='traditional':
                 for bar,parts in fragments.items():
@@ -683,7 +720,8 @@ class ScoreLayout:
             header_x=system.left
             for bar,width in zip(system.bars,system.bar_widths):
                 ink_right=max(ink_right,header_x+5+self.text_width(str(bar+1),9))
-                if p.measures[bar].section:ink_right=max(ink_right,header_x+28+self.text_width(p.measures[bar].section,10))
+                for sx,label in self.section_labels(system,bar,header_x,width):
+                    ink_right=max(ink_right,sx+self.text_width(label,10))
                 header_x+=width
             system.fit_left=system.left
             system.fit_width=max(system.left+system.natural_width,ink_right)-system.fit_left
@@ -980,6 +1018,7 @@ class ScoreLayout:
             start,end=self.project.starts[bar:bar+2]
             beat=PPQ*4//self.project.measures[bar].denominator
             slots={f.start for f in self.fragment_cache[bar]}
+            slots.update(self.drum_cues.get(bar,{}))
             for f in self.fragment_cache[bar]:slots.update(f.start+(k+1)*PPQ for k in range(fragment_style(f)[3]))
             regions=[]
             for a in range(start,end,beat):
@@ -1138,17 +1177,27 @@ class ScoreLayout:
         if self.project.notation['style']=='traditional':
             baseline=system.top+system.note_baseline
             return baseline-18*system.symbol_scale,baseline+system.last_voice*system.voice_gap+max(12,system.notation_ink_bottom)*system.symbol_scale
-        return system.top+25,system.top+system.grid_bottom
+        return system.top+system.drum_height+25,system.top+system.grid_bottom
 
     def time_slots(self,bar,fragments):
         p=self.project;start,end=p.starts[bar:bar+2]
         if bar in self.spacing_fragments:fragments=fragments+self.spacing_fragments[bar]
         points=sorted({start,end,*range(start,end,PPQ),*[f.start for f in fragments],*[f.end for f in fragments],
+                       *self.drum_cues.get(bar,{}),
                        *range(start,end,PPQ*4//p.measures[bar].denominator),
                        *[t for f in fragments for t in range(f.start+PPQ,f.end,PPQ)],
                        *[e['tick'] for e in self.lyrics if start<e['tick']<end],
                        *[c.start for c in p.chords if start<c.start<end],*[c.start for c in p.contexts if start<c.start<end]})
         return points,[(b-a)/PPQ for a,b in zip(points,points[1:])]
+
+    def section_labels(self,system,bar,x,width):
+        points=positions=None
+        for offset,name in self.project.measures[bar].section_points():
+            if offset:
+                if points is None:points,positions,*_=self.bar_map(system,bar,x,width)
+                yield max(x+28,self.interpolate(points,positions,self.starts[bar]+offset)),name
+            else:
+                yield x+28,name
 
     def bar_map(self,system,bar,x,width):
         points,_=self.time_slots(bar,system.fragments[bar])
@@ -1340,6 +1389,29 @@ class ScoreLayout:
                     label=('D.C.' if kind.startswith('dc') else 'D.S.')+(' N/R' if kind.endswith('_nr') else '')+' al Fine'
                     y=lower_y;mark(kind,x+width-7,label,True);y+=18;mark('fine',x+width-7,'Fine',True)
 
+    def draw_drum_cues(self,painter,system,bar,x,xpos):
+        """Small timing cues above the chord symbols, sharing the melody's time columns."""
+        if not system.drum_rows:return
+        painter.save()
+        for row,label in enumerate(system.drum_rows):
+            y=system.top+9+row*DRUM_CUE_ROW
+            if bar==system.bars[0]:
+                text=tr(label)
+                self.text(painter,x-7-self.text_width(text,8),y+3,text,8,MUTED)
+            painter.setPen(QPen(self.color(INK),1))
+            painter.setBrush(self.color(INK))
+            for tick,parts in self.drum_cues.get(bar,{}).items():
+                if label not in parts:continue
+                cell=system.traditional_cells.get((bar,tick))
+                cx=x+sum(cell)/2 if cell else xpos(tick)
+                if label=='鼓边':
+                    painter.drawLine(QPointF(cx-2,y-2),QPointF(cx+2,y+2))
+                    painter.drawLine(QPointF(cx-2,y+2),QPointF(cx+2,y-2))
+                else:
+                    painter.drawEllipse(QPointF(cx,y),2,1.45)
+                    painter.drawLine(QPointF(cx+1.8,y),QPointF(cx+1.8,y-5))
+        painter.restore()
+
     def draw_system_content(self, painter, system, play_tick=None):
         p=self.project;style=p.notation['style'];gap=system.row_gap;scale=system.symbol_scale
         baseline = system.top+(len(system.pitches)-1)*gap+60+system.extra_header
@@ -1363,8 +1435,8 @@ class ScoreLayout:
             start,end=p.starts[bar:bar+2]; measure=p.measures[bar]
             self.hit_bars.append((system.page,QRectF(x,system.top,bw,system.height),bar))
             self.text(painter,x+5,system.top-2,str(bar+1),9,MUTED)
-            if measure.section:
-                self.text(painter,x+28,system.top-2,measure.section,10,MUTED)
+            for sx,label in self.section_labels(system,bar,x,bw):
+                self.text(painter,sx,system.top-2,label,10,MUTED)
             painter.setPen(QPen(self.color('#A4ADBA'),.8))
             painter.drawLine(QPointF(x,line_top),QPointF(x,line_bottom))
             # Both styles share their engraving map with hit testing and playback.
@@ -1377,7 +1449,8 @@ class ScoreLayout:
             # Bar/beat columns and scale rows form the light score background.
             if style!='traditional' and system.track_voices:
                 context=p.context_at(start)
-                painter.fillRect(QRectF(x,system.top+45,bw,system.grid_bottom-45),self.color('#F8FAFC'))
+                grid_top=system.drum_height+45
+                painter.fillRect(QRectF(x,system.top+grid_top,bw,system.grid_bottom-grid_top),self.color('#F8FAFC'))
                 for pitch in system.pitches:
                     if pitch in system.boundaries or (p.notation.get('show_scale_lines',False) and (pitch-context.tonic)%12 in MODES[context.mode]):
                         anchor=pitch in system.boundaries;painter.setPen(QPen(self.color(ANCHOR_LINE if anchor else GRID_LINE),1.05 if anchor else .75))
@@ -1386,8 +1459,9 @@ class ScoreLayout:
             if style!='traditional' and system.track_voices:
                 painter.setPen(QPen(self.color(BEAT_LINE),.7))
                 for tick in range(start+PPQ*4//measure.denominator,end,PPQ*4//measure.denominator):
-                    painter.drawLine(QPointF(xpos(tick),system.top+45),QPointF(xpos(tick),system.top+system.grid_bottom))
+                    painter.drawLine(QPointF(xpos(tick),system.top+grid_top),QPointF(xpos(tick),system.top+system.grid_bottom))
             painter.setPen(QPen(self.color('#A4ADBA'),.9));painter.drawLine(QPointF(x,line_top),QPointF(x,line_bottom))
+            self.draw_drum_cues(painter,system,bar,x,xpos)
             # Chord label and local key changes stay clear of melody octave dots.
             for chord in p.chords:
                 if start<=chord.start<end or chord.start<start<chord.end:
@@ -1400,7 +1474,7 @@ class ScoreLayout:
                     self.hit_chords.append((system.page,QRectF(cx,cy-18*fit,room,22*fit),chord.id))
             for index,(tick,label) in enumerate(self.context_labels(bar)):
                 # A separate header band reserves space above octave dots and tuplets.
-                label_y=system.top+20+index*22*max(1,scale)
+                label_y=system.top+system.drum_height+20+index*22*max(1,scale)
                 fit=scale
                 painter.save();painter.translate(x+4,label_y);painter.scale(fit,fit)
                 self.text(painter,0,0,label,8,MUTED);painter.restore()

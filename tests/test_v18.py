@@ -110,7 +110,8 @@ class InterfaceTests(unittest.TestCase):
         self.assertFalse(w.roll.selected_chords);self.assertEqual(w.roll.selected_chord,'')
         w.chord_selection({w.project.chords[1].id},w.roll);self.assertEqual(r.selected_chords,{w.project.chords[0].id})
     def test_docked_selection_remains_shared(self):
-        w=self.w;cid=w.project.chords[1].id;w.harmony_window.roll.chordSelection.emit({cid});self.assertEqual(w.roll.selected_chords,{cid})
+        w=self.w;w.switch_workspace('score');w.show_score_panel('harmony')
+        cid=w.project.chords[1].id;w.harmony_window.roll.chordSelection.emit({cid});self.assertEqual(w.roll.selected_chords,{cid})
     def test_structure_lane_has_main_lane_geometry_and_resizes(self):
         w=self.w;r=w.harmony_window.roll;w.harmony_window.setFloating(True);QTest.qWait(30);lane=r.lane
         self.assertEqual(lane.height(),w.chord_lane.height());self.assertEqual(lane.y(),r.timeline_height)

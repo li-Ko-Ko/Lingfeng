@@ -17,7 +17,7 @@ from scripts.release_policy import APPROVED_PACKS,verify_source_tree,verify_publ
 def verify_runtime_resources(root,folder):
     """External PyInstaller data must match the source used for this release."""
     root,folder=Path(root),Path(folder)
-    for relative in ('lingfeng/platform/en.json','assets/lingfeng.ico'):
+    for relative in ('lingfeng/platform/en.json','assets/lingfeng.ico','assets/rhythm-dictionary.json'):
         target=folder/'_internal'/relative
         assert target.is_file(),'Missing frozen resource: '+relative
         assert target.read_bytes()==(root/relative).read_bytes(),'Frozen resource mismatch: '+relative

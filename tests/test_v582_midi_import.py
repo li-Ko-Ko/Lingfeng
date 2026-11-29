@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 from lingfeng.audio.midi_import import MidiData, MidiTrack, project_from_midi
 from lingfeng.music.model import Context, Note, Project
+from lingfeng.music.quantization import DEFAULT_TRIPLET_DENOMINATORS, GRID_DENOMINATORS, quantize_notes
 from lingfeng.ui.import_dialog import MidiImportDialog
 
 
@@ -22,6 +23,33 @@ def source():
 
 
 class MidiFragmentTests(unittest.TestCase):
+    def test_every_explicit_grid_and_selected_triplet_family(self):
+        dialog = MidiImportDialog(Project(), source())
+        self.addCleanup(dialog.close)
+        self.assertEqual(dialog.value()['quantization']['triplet_denominators'], DEFAULT_TRIPLET_DENOMINATORS)
+        for denominator in GRID_DENOMINATORS:
+            with self.subTest(denominator=denominator):
+                pulse = 2560 // denominator
+                for label, automatic in [(f'1/{denominator}', True), (f'1/{denominator} T', False)]:
+                    index = dialog.quant_grid.findText(label)
+                    self.assertGreaterEqual(index, 0)
+                    dialog.quant_grid.setCurrentIndex(index)
+                    self.assertEqual(dialog.value()['quantization']['protect_triplets'], automatic)
+                notes = [Note(960 + i*pulse, pulse, 60+i) for i in range(3)]
+                values = lambda events: [(n.start,n.duration) for n in events]
+                self.assertEqual(values(quantize_notes(notes, 240, True, triplet_denominators=[denominator])),
+                                 values(notes))
+                self.assertNotEqual(values(quantize_notes(notes, 240, True, triplet_denominators=[])), values(notes))
+
+    def test_cross_beat_triplet_with_split_middle_and_straight_neighbors(self):
+        edges = [720, 960, 1600, 1920, 2240, 2880, 3120]
+        notes = [Note(a+4, b-a-5, 60+i) for i, (a,b) in enumerate(zip(edges,edges[1:]))]
+        result = quantize_notes(notes, 240, True)
+        self.assertEqual([(n.start,n.end) for n in result], list(zip(edges,edges[1:])))
+        # Another voice on the first pulse retains its earlier, straight-grid release.
+        result = quantize_notes([*notes,Note(960,240,48)], 240, True)
+        self.assertEqual(next(n.duration for n in result if n.pitch==48), 240)
+
     def test_maps_three_roles_and_preserves_harmony_across_meter_boundary(self):
         data = source()
         mapping = data.default_mapping()

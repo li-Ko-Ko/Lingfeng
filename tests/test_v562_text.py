@@ -29,7 +29,7 @@ class TerminologyTests(unittest.TestCase):
 
     def test_alternating_labels_have_exact_requested_spelling_and_keep_codes(self):
         self.assertEqual([PATTERNS[code] for code in ALTERNATING],
-                         ['底五交替 · 四分柱式','底五交替 · 八分柱式','底五交替 · 反拍柱式'])
+                         ['Alternating bass · Quarter blocks','Alternating bass · Eighth blocks','Alternating bass · Offbeat blocks'])
         p=Project();c=Chord(0,3840);dialog=ChordDialog(c,p)
         try:
             for code in ALTERNATING:self.assertEqual(dialog.pattern.itemText(dialog.pattern.findData(code)),PATTERNS[code])
@@ -40,10 +40,10 @@ class TerminologyTests(unittest.TestCase):
             with self.subTest(code=code):
                 p=Project();p.chords=[Chord(0,3840,quality='m7',pattern=code,velocity=51)]
                 current=export_midi(p,None);before=p.to_dict()
-                with patch.dict(PATTERNS,{code:PATTERNS[code].replace('底五交替','根五交替')}):
+                with patch.dict(PATTERNS,{code:PATTERNS[code].replace('Alternating bass','Alt. bass')}):
                     self.assertEqual(export_midi(p,None),current);self.assertEqual(p.to_dict(),before)
                 serialized=json.dumps(before,ensure_ascii=False)
-                self.assertIn(code,serialized);self.assertNotIn('底五交替',serialized)
+                self.assertIn(code,serialized);self.assertNotIn('Alternating bass',serialized)
                 self.assertEqual(export_midi(Project.from_dict(before),None),current)
 
     def test_dialog_titles_preview_terms_and_velocity_units_are_explicit(self):

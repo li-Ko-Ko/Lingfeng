@@ -18,6 +18,101 @@
 - `volumes`：两轨 CC7 音量；`audio`：MIDI 设备与 GM program（0–127）。试听静音属于会话状态。
 - `groups`：旧版命名时间分组的兼容字段，0.11 起不再提供编辑入口。
 
+### 调式与显示主音
+
+`contexts[].tonic` 和 `mode` 保存谱面的实际主音与调式。0.67 支持 `Ionian`、`Dorian`、`Phrygian`、`Lydian`、`Mixolydian`、`Aeolian`、`Locrian`、`Harmonic minor` 和 `Phrygian dominant`。在 ABC 调性标签中，自然大小调写作 `major`、`minor`，两个变化调式写作 `harmonic_minor`、`phrygian_dominant`。
+
+关系大调显示和自定义和弦识别别名保存在用户偏好中。关系大调提供音级标记和和弦进行的参考主音，卷帘调内音染色始终按当前位置的实际调式判断。工程按已识别的和弦性质和实际音高保存，重命名识别别名后仍可打开原工程。
+
+### 小节内的段落与不满小节
+
+`measures[].section` 保存本小节第一个段落名，`section_offset` 指定它距小节起点的 tick 数，缺省为 0。同一小节的后续段落按时间顺序放在 `section_changes` 中，每项为一对偏移 tick 和段落名。调性与转调仍由 `contexts` 的绝对 tick 区间表示。
+
+`actual_ticks` 可记录不满一小节的实际长度。缺省时按分子和分母计算整小节长度。这样 4/4 曲末的八分休止可以占 480 tick，同时保留谱面原有的 4/4 拍号。
+
+## 0.65 鼓型快编与独立演奏
+
+应用鼓型后，块内实际起音、力度和时值记录在块内的 `local_hits` 中。源标识 `pattern` 为空，`hits` 为空数组。快编的可选字段 `last_pattern_edit` 保存所用鼓型的标识、拍号、从 1 开始的起始小节、源循环长度和倍率。工程自定义鼓型同时保存完整源快照，跨工程复制或从库里移除后仍可再次应用。播放与 MIDI 导出只读取实际演奏。拖长增加静音，再次确认快编时按当前边界重新写入。以前版本保存的节奏块仍按原有数据读入。
+
+## 0.64 节奏块加花与单次鼓点编辑
+
+节奏块以 tick 保存边界，可以在同一拍号区段内从任意网格位置开始或结束。保存可复用鼓型时才要求选择同拍号的连续完整小节。缩略图按实际演奏绘制，显示鼓件的选择属于全局偏好。
+
+拖动块边缘可以增加静音或裁切实际演奏。可选的 `source_head`、`source_tail` 以工程 tick 记录块两端不展开源鼓型的长度，缺省均为零。`phase_shift` 保存源相对小节线的时间偏移。`fill_span` 保存裁切或移动后原加花小节线、有效起点和终点相对于块首的位置。重新应用鼓型会铺满当前块，重新应用加花则按当前块尾计算。Smart 和 Draw 都可以在静音扩展区写入单次鼓点。
+
+`drum_blocks[].fill` 保存该节奏块的加花标识。先取块占用的最后一个工程小节，按完整小节及其拍号定位加花，再截取落在节奏块范围内的部分。例如 4/4 的末一拍加花固定在第 4 拍；块只覆盖前两拍时，两拍均使用原鼓型。整小节加花则按对应的两拍截取。读取 0.63 工程时，会转换旧的小节加花并保留原演奏。
+
+Smart 编辑块内的循环鼓型。Draw 编辑工程时间上的单次击打，记录在该块的 `local_hits` 数组中。起点相对于块首，以实际演奏 tick 表示，力度为零表示静音该落点的对应鼓件。先展开源鼓型和已有的单次击打，再用选定的加花替换覆盖区。用户随后在加花内手动修改某次击打时，该项带 `fill_override`，只作用于当前加花；取消加花会恢复底层鼓点。播放、鼓点提示、谱面摘要和 MIDI 导出均取最终的实际击打。
+
+在节奏轨上选中一个块或一组相邻块，可将其实际演奏另存为工程鼓型。选区的两端须在小节线上，且使用同一拍号。按实际落点、鼓件、力度、时值及休止检查完整循环。四小节 A B A B 以两小节为一个循环；三小节 A B A 保留三小节。加花与 Draw 的单次修改都计入所采集的演奏，原编排不受影响。捕获的击打若延续到下一个源小节，`across_bar: true` 允许其持续到循环末；缺省时在所在源小节结束处截断。
+
+从工程采集和弦进行时，保存的 `cycle` 记录循环小节数、完整重复次数和循环中的和弦数。进行仍按原和弦顺序应用于目标块。和弦节奏型也按实际声部、时值与力度验证循环。手输和弦串按和弦顺序处理。
+
+## 0.63 小节加花与基础鼓型
+
+0.63 工程使用 `drum_blocks[].fills` 保存节奏块内的小节加花。键是相对块首所在小节的零起始小节号，值是加花模式标识。旧工程缺省为空。勾选加花后，先按块的播放倍率展开源鼓型，再按工程小节和当前拍号替换末一拍、末两拍或整小节。6/8 等复拍按三个分母单位为一拍。
+
+基础鼓型参考 Super Simple Drum 的 13 个示范播放器，以 General MIDI 鼓件编配，保留原 4/4 示范的落点与循环长度，播放速度随工程。Money Beat 与已有摇滚八分的底鼓和小鼓落点相同；明确选定的预设保留其名称。从实际音符识别时，落点相同则可用力度和时值区分。[13 个鼓型](https://supersimpledrum.com/drum-beats)
+
+9 种加花是按网站三个时长类别编写的本地 GM 编配，包括军鼓十六分、三连音和从军鼓走向嗵鼓的句型。整小节加花持续到本小节结束。[加花分类](https://supersimpledrum.com/drum-fills)
+
+## 0.62 节奏块、预设与显示
+
+### 工程和弦库与和弦节奏型
+
+`chord_presets` 与 `chord_rhythm_presets` 是工程自带的预设数组，旧文件缺省为空。每项均有独立的 `id`、`name` 和 `tags`，可附 HTTPS 来源 `source_url`。内置和弦、和弦节奏型、鼓型的自定义标签保存在 `catalog_tags` 下的 `chords`、`rhythms`、`drums` 中，每类按内置预设 ID 存储标签字符串列表。旧工程缺省使用空字典。插入工程时，同一内置条目的标签取并集。和弦进行的自定义标签随个人进行库存储。四种管理器均支持同时勾选多个标签，结果须含有所有选中的标签。
+
+- 和弦预设保存根音音级 `root`、性质 `quality`、可选低音音级 `bass` 及实际声部 `pitches`。音级取 0–11，实际声部使用 21–108 的 MIDI 音高。从和弦块读取时保留实际演奏的音高排列。应用到有音符的目标时，沿用目标块原有的起音与时值；应用到空块时生成持续和弦。
+- 和弦节奏型可以引用内置 `pattern` 代码，或保存循环长度 `length`、声部数 `voices` 和 `events`。每个击打记录循环内的 `start`、`duration`、由低到高从 0 开始编号的 `voice` 及 `velocity`。应用时按声部次序匹配目标和弦音高，重复至目标块末。生成的实际和弦音符保存在原有 `chords[].notes` 字段，删除库条目后仍可播放。
+
+调式索引从所选主音逐级叠置三度，包含七种调式各七个三和弦、七个七和弦。Ionian 的 ii 为调内小三和弦；同根的大三和弦 II 标为 V/V，另列入副属和弦。流行、摇滚和爵士标签提供编配选例。主和弦、下属和弦、属和弦及副属级数的资料可参看 [Hooktheory 大调和弦表](https://www.hooktheory.com/cheat-sheet/key/C/major)、[Dorian 和弦表](https://www.hooktheory.com/cheat-sheet/key/d/dorian) 与 [副属和弦说明](https://api.hooktheory.com/support/musicreference?concept=music-concepts-secondary-chord)。
+
+### 节奏块
+
+工程中的节奏轨包含节奏块。每个节奏块引用一个鼓型并指定实际演奏范围。和弦节奏型用于给所选和弦安排起音和时值。内置鼓型和和弦节奏型使用英文名，匹配和持久化使用稳定标识。用户输入的名称按原文保存。
+
+节奏卷帘的鼓件名称固定使用英文，窗口标题、菜单和设置跟随全局语言。应用偏好 `drum_note_label` 保存 `name` 或 `velocity`，缺省为 `name`。`drum_show_pitch` 控制左侧是否显示 MIDI 编号与音名，缺省关闭。`drum_velocity_visible` 控制力度窗格，缺省开启。鼓点力度保存为工程鼓点的 `velocity`。
+
+## 0.61 鼓组 / Percussion
+
+工程沿用 schema 6。旧工程缺少以下字段时，鼓组轨保持静音，音量为 100。鼓组轨按小节显示未占用的空白区域。选择、打开或浏览这些区域不会写入工程，写入鼓点、选择鼓型或显式插入块后才会生成相应的数据。
+
+| 工程字段 | 内容 |
+| --- | --- |
+| `drum_blocks` | 鼓块数组。每块保存唯一的 `id`、绝对起点 `start`、正时值 `duration` 和鼓型标识 `pattern`。块按半开区间占用时间，彼此互斥，可连续覆盖相同拍号的小节。 |
+| `drum_patterns` | 工程内可复用的自定义鼓型。每项保存 `id`、`name`、`numerator`、`denominator`、循环小节数 `bars`（1–16，缺省 1）及覆盖完整循环的 `hits`。在相同拍号的小节可用。 |
+| `drum_blocks[].hits` | 为 null 或省略时使用指定鼓型。显式数组给出该块独有的鼓点，包括逐击力度。`drum_blocks[].bars` 指定该数组覆盖的循环小节数（1–16，缺省 1）。空数组表示静音。 |
+| `drum_blocks[].speed` | 鼓块演奏倍速，可取 0.25、0.5、1、2 或 4，缺省为 1。倍速同时缩放鼓点间距和时值。块在编排轨上占用的长度由 `duration` 决定。 |
+| `drum_blocks[].phase_offset` | 源循环中的相位补偿，以非负 tick 表示，缺省为 0。裁片和右侧分块使用它延续原来的演奏。 |
+| `audio.drums` | 可选的节奏音源设置，含 `device`、MIDI 鼓组 `program`（0–127）和可选的合成增益 `gain_db`（−24 到 +24 dB）。省略时使用 `synth:generaluser-gs-drums` 的 Standard 1（program 0）。同一份设置用于全部鼓件。 |
+| `drum_volume` | 鼓组独立 CC7 音量，整数 0 到 127。MIDI 鼓组使用 GM 第 10 通道。 |
+| `notation.show_drums` | 谱面与 PDF 的鼓组摘要开关，缺省为 true。摘要按实际起点显示大鼓、小鼓和鼓边。 |
+
+鼓点保存 `start`、`pitch`、`velocity` 和 `duration`。`start` 从完整源循环起点算起，`pitch` 是 MIDI 鼓件编号，力度范围为 1 到 127。设 B 为本地每小节长度、A 为鼓块起点所在小节的左线，工程时刻 T 的源相位为 `((T − A) × speed + phase_offset) mod (bars × B)`。新建块默认从该小节左线开始循环，仅触发落在实际块边界内的起音。例如两小节循环以 2 倍速演奏时，在一个实际小节里依次演奏前后两面。移动完整鼓块到其他小节时，以目标小节线作为新起点。拆分与复制部分鼓块保留片段的源相位。播放将循环铺满整块。工程保存 `drum_phase_version=2`；缺少此标记的历史工程会按旧版全曲小节编号一次性补偿每块相位。源时值裁切到源小节末，变速后裁切到块末。实际起音向下取整至 MIDI tick，同时落在同一 tick 的同一鼓件保留最大力度及最长时值。不同拍号的相邻小节各自使用自己的块。37 个内置鼓型保留原有 `rock`、`four_floor`、`shuffle` 和 `half_time` 的标识和节奏。识别比较源循环长度、击打时间和鼓件，逐击力度及时值可独立编辑。
+
+| 风格 / Style | 新增标识 / Added IDs |
+| --- | --- |
+| 流行与摇滚 / Pop and rock | `punk_drive`, `funk_sixteenths`, `arena_rock`, `garage_rock` |
+| 情歌与慢歌 / Ballads and slow songs | `pop_ballad`, `acoustic_ballad`, `soul_ballad`, `triplet_ballad` |
+| 电子与嘻哈 / Electronic and hip-hop | `disco`, `house`, `boom_bap`, `trap_hats`, `dance_pop`, `techno`, `electro`, `drum_and_bass`, `uk_two_step`, `trance_drive` |
+| 爵士与蓝调 / Jazz and blues | `jazz_swing`, `slow_blues` |
+| 拉丁与加勒比 / Latin and Caribbean | `bossa`, `samba`, `reggae_one_drop`, `dembow`, `son_clave_32`, `son_clave_23`, `rumba_clave_32`, `rumba_clave_23`, `merengue`, `salsa_bell` |
+| 非洲律动 / African grooves | `afrobeat_pocket`, `amapiano`, `bell_dialogue` |
+
+Each new block anchors its first pattern bar to the start of the measure containing the block’s left edge. The four Son and Rumba clave variants alternate sides from that origin in 4/4 or 2/2. A block starting mid-measure plays the attacks from its left edge onwards and repeats its pattern to the right edge. Reusable patterns and local hit overrides accept one to sixteen source bars, including silent bars. Block speed scales the entire cycle. At half speed, four source bars take eight project bars. Missing cycle length and speed default to one. Files without the new phase-version marker receive a per-block offset preserving their original global phase. MIDI exports contain the performed attacks and gates. Importing an ordinary MIDI performance preserves those events at normal block speed.
+
+新增的摇滚、慢歌和舞曲采用本地编写的 GM 鼓点，参考底鼓、二四拍小鼓与踩镲在不同风格中的配合。[Yamaha 鼓组教学](https://hub.yamaha.com/music-educators/instruments/perc/drum-set-configuration/) · [Native Instruments 鼓型教程](https://www.native-instruments.com/blogs/blog/drum-patterns)
+
+梅伦格以 GM 刮瓜与鼓面组合模拟刮奏和 tambora 的分工，萨尔萨加入牛铃与康加鼓。Amapiano 用 GM 低嗵鼓近似低音鼓音色，西非钟鼓应答以铃、鼓和沙锤写成原创练习。[Smithsonian Folkways 梅伦格](https://folkways.si.edu/la-india-canela/merengue-tipico-from-the-dominican-republic/caribbean-latin-world/music/album/smithsonian) · [Yamaha 拉丁节奏](https://hub.yamaha.com/keyboards/k-how-to/exploring-latin-rhythms/) · [Roland Amapiano 教程](https://articles.roland.com/production-hacks-creating-amapiano-tracks/) · [Smithsonian Folkways 钟型练习](https://folkways.si.edu/braiding-rhythms-the-role-of-bell-patterns-in-west-african-and-afro-caribbean-music/tools-for-teaching/smithsonian)
+
+四种新增舞曲是工程内编写的 GM 鼓点。Dance 使用四踩底鼓与拍手，Electro 和 Drum and Bass 的编排参考 Roland 的舞曲鼓机教程，Techno 参考 Native Instruments 的四踩、反拍镲和二四拍重音。四种响棒预设按 Berklee PULSE 教学谱中的传统落点编写。[Roland DJ-808](https://www.roland.com/uk/blog/creating-beats-dance-styles-dj-808/?lang=en-GB) · [Native Instruments Techno](https://www.native-instruments.com/blogs/blog/how-to-make-techno) · [Berklee PULSE《The Clave》鼓谱](https://pulse.berklee.edu/content/public/pub_unit_assets/lessons/lesson5_banded/The%20Clave_lesson.pdf)
+
+可在 Hydrogen 项目的公共资源库中继续查阅可下载的完整鼓机范例。[Hydrogen Song and Pattern Repository](https://github.com/hydrogen-music/Song-and-pattern-repository)
+
+Local display preferences live in `preferences.json`. The `rhythm_guides` object stores a master `enabled` switch and an `items` array. Each item has a `piece` key, an `enabled` switch and a `color`. The initial items are `kick` (GM 35/36), `snare` (38/40) and `sidestick` (37), all enabled with the same color. An explicit `gm35` or `gm40` item overrides the corresponding kick or snare setting for that pitch. Other GM drums use keys such as `gm42` for closed hi-hat. Guide colors apply to the note grids of the two melody piano rolls and the chord piano roll across projects, including floating and Score editor panels. Each line marks a hit at a bar start, a beat, or a subdivision in the local meter. Simultaneous hits share a line and can display multiple colors. The score and PDF show compact kick, snare and side-stick notation according to `notation.show_drums`.
+
+“视图 → 卷帘显示 → 轨道高亮 → 节奏组提示”保存在本机 `preferences.json` 的 `rhythm_guides` 中。`enabled` 是总开关，`items` 数组逐项保存鼓件 `piece`、启用状态 `enabled` 和颜色 `color`。大鼓、小鼓和鼓边默认均已启用，使用同一颜色。若单独添加 `gm35` 或 `gm40`，该音高将使用自己的显隐和颜色设置。可添加其他 GM 鼓件，例如代表闭合踩镲的 `gm42`。提示线按当前小节的拍号区分小节起点、拍头与拍内细分，同时击打的鼓件共用一条线并可交替着色。提示仅绘在两条旋律和和弦钢琴卷帘的音符网格内，停靠、悬浮和制谱编辑面板使用相同设置。谱面与 PDF 按 `notation.show_drums` 显示大鼓、小鼓和鼓边的缩略记号。
+
 ## 谱面数据
 
 `notation` 保留 `style`、`per_line`、`circles`、`color`、`lyrics`、`row_gap`、`system_gap`，新增可选字段：
@@ -300,7 +395,7 @@ Version 0.56.1 introduced an optional bass-velocity field and bass default, reti
 
 偏好 `default_velocities` 只保存 `melody` 与 `harmony`，旧 `bass` 值忽略。旋律卷帘新建音符使用 melody；和弦卷帘的绘制、双击等创建入口按音符起点选择所在和弦块的 `velocity`，包含空白和弦块；没有所在和弦块时使用 harmony。每个块使用半开区间 `[start, end)`，边界处采用后一块。和弦编辑对话框继续每次使用全局 harmony 默认值，取消重新生成保留实际音符。
 
-设置按音源与输入、音符与力度、和弦、卷帘显示、界面与操作组织。音符与力度在同一对话框组合两个默认力度、`chord_velocity_options` 列表及按按钮检测当前和弦音源；确认后一起保存，取消不修改。快速性质与完整目录由和弦性质窗口独立管理。模块布局不改写工程音乐，手动音源检测仍不在启动或打开设置时触发。
+设置按音源与输入、音符与力度、和弦、卷帘显示、轨道与导航、界面与操作组织。“轨道与导航”集中提供轨道高度、和弦轨辅助时间尺和导航器选项。音符与力度在同一对话框组合两个默认力度、`chord_velocity_options` 列表及按按钮检测当前和弦音源；确认后一起保存，取消不修改。快速性质与完整目录由和弦性质窗口独立管理。模块布局不改写工程音乐，手动音源检测仍不在启动或打开设置时触发。
 
 Project schema 6 remains compatible. Loading a legacy generated chord with `bass_velocity` first materializes the original performance as explicit notes; existing explicit notes retain their saved velocities. New serialization omits the retired field, and later regeneration applies one common chord velocity. The only saved creation defaults are melody and harmony. Chord-roll creation uses the region at the note onset, falling back to the harmony default outside regions; the chord editor still starts from the global harmony default. Modular settings combine defaults and velocity presets in one transaction and keep sound inspection opt-in.
 

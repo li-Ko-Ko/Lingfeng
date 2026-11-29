@@ -8,7 +8,8 @@ import sys
 import threading
 
 from lingfeng.platform.i18n import tr
-from lingfeng.audio.events import silence_channels, ROUTED_CHANNELS, complete_track_values, source_gain_db
+from lingfeng.audio.events import (DRUM_CHANNEL, DRUM_AUDITION_CHANNEL, DRUM_DEVICE, silence_channels,
+                                  ROUTED_CHANNELS, complete_track_values, source_gain_db)
 
 
 def midi_devices():
@@ -75,14 +76,17 @@ class Synth:
 
 class MidiRouter:
     def __init__(self,settings,native_thread=False):
-        self.outputs={};self.routes={}
+        self.outputs={};self.routes={};self.native_thread=native_thread;self.drum_volumes={}
         settings=complete_track_values(settings)
+        channel_roles={role:channels for role,channels in ROUTED_CHANNELS.items() if role in settings}
+        if 'drums' in settings:channel_roles['drums']=(DRUM_CHANNEL,DRUM_AUDITION_CHANNEL)
+        self.channel_roles=channel_roles
         from lingfeng.audio.soundbanks import is_synth_source, DEFAULT_DEVICE
         available={name:index for index,name in midi_devices()}
         default=default_midi_device() if any(s['device']=='default' for s in settings.values()) else -1
         try:
             native_devices={};native_programs={};native_gains={}
-            for key,channels in ROUTED_CHANNELS.items():
+            for key,channels in channel_roles.items():
                 spec=settings[key];device=spec['device']
                 if device in ('samples','builtin'):device=DEFAULT_DEVICE
                 if is_synth_source(device):
@@ -92,7 +96,7 @@ class MidiRouter:
             if native_devices:
                 from lingfeng.audio.synthesis import NativeSynth
                 self.outputs['native']=NativeSynth(native_devices,native_programs,threaded=True) if native_thread else NativeSynth(native_devices,native_programs)
-            for key,channels in ROUTED_CHANNELS.items():
+            for key,channels in channel_roles.items():
                 spec=settings[key];device=spec['device']
                 if device in ('samples','builtin'):device=DEFAULT_DEVICE
                 if device!='default' and not is_synth_source(device) and device not in available:
@@ -114,12 +118,26 @@ class MidiRouter:
         except Exception:
             self.close();raise
 
-    def send(self,status,a=0,b=0):self.routes[status&15].send(status,a,b)
+    def send(self,status,a=0,b=0):
+        channel=status&15
+        if channel not in self.routes and channel in (DRUM_CHANNEL,DRUM_AUDITION_CHANNEL):
+            # A kit can be added while the original song is already playing.
+            # Remember its mixer level until the first hit needs a voice.
+            if status&0xf0==0xb0 and a==7:self.drum_volumes[channel]=b
+            if status&0xf0!=0x90 or not b:return
+            from lingfeng.audio.synthesis import NativeSynth
+            devices={ch:DRUM_DEVICE for ch in (DRUM_CHANNEL,DRUM_AUDITION_CHANNEL)}
+            output=NativeSynth(devices,{ch:0 for ch in devices},threaded=self.native_thread)
+            self.outputs['drums']=output
+            for ch in devices:
+                self.routes[ch]=output
+                output.send(0xb0|ch,7,self.drum_volumes.get(ch,100))
+        if channel in self.routes:self.routes[channel].send(status,a,b)
 
     def set_source_gains(self,gains):
         native=self.outputs.get('native')
         if native is None:return
-        channels={channel:value for key,value in gains.items() for channel in ROUTED_CHANNELS[key]
+        channels={channel:value for key,value in gains.items() for channel in self.channel_roles[key]
                   if self.routes[channel] is native}
         if channels:native.set_source_gains(channels)
 

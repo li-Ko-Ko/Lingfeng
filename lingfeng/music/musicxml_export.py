@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 from lingfeng.audio.events import INSTRUMENT_CHANNEL
 from lingfeng.engraving.lyrics import events, lyric_track
 from lingfeng.music.chord_spelling import LETTERS, NATURALS, fallback, scale_tones, tone_for
-from lingfeng.music.model import MODES, Note, PPQ, QUALITY_RELATIONS
+from lingfeng.music.model import MODES, Note, PPQ, QUALITY_RELATIONS, VARIANT_BASE_MODES
 from lingfeng.music.note_operations import window_notes
 from lingfeng.platform.i18n import tr
 
@@ -47,8 +47,9 @@ def _element(parent,tag,value=None,**attributes):
 
 def _key(attributes,context):
     key=_element(attributes,'key')
-    _element(key,'fifths',sum(tone.alteration for tone in scale_tones(context.tonic,context.mode)))
-    _element(key,'mode',_MODES[context.mode])
+    written_mode = VARIANT_BASE_MODES.get(context.mode, context.mode)
+    _element(key,'fifths',sum(tone.alteration for tone in scale_tones(context.tonic,written_mode)))
+    _element(key,'mode',_MODES[written_mode])
 
 
 def _pitch(parent,tag,tone,midi=None):
@@ -266,7 +267,7 @@ def _write_part(part,project,track,notes,bars,origin,end,contexts,first):
     prior_meter=None
     for index,((bar,a,b),by_voice) in enumerate(zip(bars,_groups_by_bar(notes+timed,bars))):
         source=project.measures[bar];meter=(source.numerator,source.denominator)
-        flags={'implicit':'yes'} if b-a!=source.ticks else {}
+        flags={'implicit':'yes'} if b-a!=source.nominal_ticks else {}
         measure=_element(part,'measure',number=index+1,**flags)
         if index and project.measures[bar-1].break_after:_element(measure,'print',**{'new-system':'yes'})
         if index==0 or a in contexts or meter!=prior_meter:
@@ -283,7 +284,11 @@ def _write_part(part,project,track,notes,bars,origin,end,contexts,first):
             metronome=_element(_element(direction,'direction-type'),'metronome')
             _element(metronome,'beat-unit','quarter');_element(metronome,'per-minute',project.bpm)
             _element(direction,'sound',tempo=project.bpm)
-        if first and source.section and a+origin==starts[bar]:_direction(measure,'rehearsal',source.section)
+        if first:
+            for offset, name in source.section_points():
+                tick = starts[bar] + offset - origin
+                if a <= tick < b:
+                    _direction(measure, 'rehearsal', name, tick-a)
         for tick in words_at[bisect_left(words_at,a):bisect_left(words_at,b)]:
             for text in words[tick]:_direction(measure,'words',text,tick-a,'below')
         for tick in harmony_at[bisect_left(harmony_at,a):bisect_left(harmony_at,b)]:

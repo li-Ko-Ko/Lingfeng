@@ -26,8 +26,9 @@ class ScorePanelsTests(unittest.TestCase):
         self.assertEqual([w.score_tabs.tabText(i) for i in range(w.score_tabs.count())],
                          ['旋律卷帘','和弦卷帘','歌词 1 · 人声','歌词 2 · 乐器','标识'])
         self.assertTrue(w.score_tools.isVisible());self.assertFalse(w.edit_toggle.isVisible())
-        self.assertEqual(w.view_menu.actions(),list(w.score_view_actions.values()))
-        w.switch_workspace('compose');self.assertEqual(w.view_menu.actions(),w.compose_menu_actions)
+        self.assertEqual(w.view_menu.actions(),[*w.score_view_actions.values(),*w.view_preference_actions])
+        w.switch_workspace('compose')
+        self.assertEqual(w.view_menu.actions(),[*w.compose_menu_actions,*w.view_preference_actions])
         w.switch_workspace('score');self.assertEqual(w.score_tabs.count(),5)
 
     def test_float_close_and_reopen_affect_one_tab_and_restore_modes(self):

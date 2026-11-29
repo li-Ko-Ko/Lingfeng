@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from lingfeng.music.model import Chord, Note, Project
@@ -39,10 +39,11 @@ class NavigatorTests(unittest.TestCase):
         self.assertEqual(nav.height(),NAVIGATOR_MIN_HEIGHT)
         self.assertEqual(nav.segments(),[])
 
-    def test_melody_bands_overlap_and_vocal_color_wins(self):
+    def test_stacked_melody_bands_overlap_and_vocal_color_wins(self):
         project=Project(notes=[Note(0,960,40),Note(1920,480,60)],
                         instrument_notes=[Note(0,960,58)])
         roll=self.roll(project);nav=roll.navigator
+        nav.set_appearance('stacked',nav.track_colors)
         bands=nav.track_bands();vocal_top,band=bands[0];instrument_top,_=bands[2]
         self.assertGreater(instrument_top,vocal_top)
         self.assertLess(instrument_top,vocal_top+band)
@@ -54,7 +55,27 @@ class NavigatorTests(unittest.TestCase):
         painter=QPainter(image)
         try:nav.paint_content(painter)
         finally:painter.end()
-        self.assertEqual(image.pixelColor(round((vocal[1]+vocal[3])/2),round(vocal[2])),color(nav.TRACK_COLORS[0]))
+        self.assertEqual(image.pixelColor(round((vocal[1]+vocal[3])/2),round(vocal[2])),color(nav.track_colors['vocal']))
+
+    def test_pitch_layout_blends_only_intersecting_portions_of_notes(self):
+        project=Project(notes=[Note(0,1920,60)],instrument_notes=[Note(960,1920,60)],
+                        chords=[Chord(0,3840,48)])
+        nav=self.roll(project).navigator
+        self.assertEqual(nav.navigator_layout,'pitch')
+        nav.set_visible_tracks(['instrument','vocal','chords'])
+        nav.set_appearance('pitch',{'vocal':'#FF0000','instrument':'#0000FF'})
+        bands=nav.track_bands()
+        self.assertEqual(bands[0],bands[2])
+        self.assertLessEqual(sum(bands[0]),bands[1][0])
+        vocal=next(s for s in nav.segments() if s[0]==0)
+        image=QImage(nav.size(),QImage.Format.Format_RGB32)
+        painter=QPainter(image)
+        try:nav.paint_content(painter)
+        finally:painter.end()
+        for tick,expected in ((480,'#FF0000'),(1440,'#800080'),(2400,'#0000FF')):
+            with self.subTest(tick=tick):
+                x=round(KEY_W+tick/project.end*(nav.width()-KEY_W))
+                self.assertEqual(image.pixelColor(x,round(vocal[2])),QColor(expected))
 
     def test_height_drag_clamps_and_does_not_browse_or_change_playhead(self):
         roll=self.roll(Project(notes=[Note(0,480,60)]));nav=roll.navigator

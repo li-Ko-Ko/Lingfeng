@@ -4,6 +4,7 @@ Scanning validates files without executing synth DLLs. Projects store stable IDs
 never library paths.
 """
 import hashlib,json,math,os,re,sys
+from functools import lru_cache
 from pathlib import Path
 from lingfeng import __version__
 from lingfeng.platform.i18n import tr
@@ -212,8 +213,38 @@ def _installed(data):
 
 def installed_packs():return [data for data in registry()['packs'].values() if _installed(data)]
 
+@lru_cache(maxsize=8)
+def _drum_headers(path, stamp, size):
+    from lingfeng.audio.velocity import sf2_drum_presets
+    return sf2_drum_presets(path)
+
+
+def percussion_sources(packs):
+    """Pair selectable device IDs with catalogs that actually contain drum kits."""
+    from lingfeng.audio.events import DRUM_DEVICE
+    sources={}
+    for data in packs:
+        if data.get('engine')!='sf2':continue
+        kits=[p for p in data['presets'] if p.get('bank')==128]
+        if kits:sources['synth:'+data['id']]=dict(data,presets=kits)
+    if DRUM_DEVICE not in sources and any('synth:'+p['id']==GENERALUSER_GS_DEVICE for p in packs):
+        fallback=pack(DRUM_DEVICE)
+        if fallback['presets']:sources[DRUM_DEVICE]=fallback
+    return sources
+
+
 def pack(device):
+    from lingfeng.audio.events import DRUM_DEVICE
     found=registry()['packs'].get(device[6:]) if is_synth_source(device) else None
+    if device==DRUM_DEVICE and (found is None or not _installed(found)):
+        # The bundled GeneralUser SF2 already contains its percussion bank.
+        main=pack(GENERALUSER_GS_DEVICE)
+        piano=next(p for p in main['presets'] if p['program']==0)
+        path=_inside(Path(main['path']),piano['sf2'])
+        stat=path.stat()
+        kits=[dict(piano,program=program,bank=128,model=program,name=name,name_en=name,gain=.65)
+              for program,name in _drum_headers(path,stat.st_mtime_ns,stat.st_size)]
+        return dict(main,presets=kits,preset_gain_db={})
     if found is None or not _installed(found):raise ValueError(tr('合成音源“{0}”未安装或已更改，请复制音源文件夹后在设置中重新扫描。',device))
     return found
 
@@ -247,16 +278,18 @@ def default_audio():
     from lingfeng.audio.events import TRACK_ROLES, complete_track_values, source_gain_db
     saved=complete_track_values(registry().get('defaults'))
     settings={}
-    if isinstance(saved,dict) and set(saved)==set(TRACK_ROLES):
+    if isinstance(saved,dict) and set(TRACK_ROLES)<=set(saved):
         for role,spec in saved.items():
+            if role not in TRACK_ROLES and role!='drums':continue
             if not isinstance(spec,dict) or not isinstance(spec.get('device'),str) or type(spec.get('program')) is not int or not 0<=spec['program']<=127:
                 continue
             if is_synth_source(spec['device']) and spec['program'] not in available_programs(spec['device']):
                 continue
+            if role=='drums' and (not is_synth_source(spec['device']) or instrument(spec['program'],spec['device']).get('bank')!=128):continue
             settings[role]=dict(spec)
             try:source_gain_db(settings[role])
             except ValueError:settings[role].pop('gain_db',None)
-        if len(settings)==len(TRACK_ROLES):return settings
+        if set(TRACK_ROLES)<=set(settings):return settings
     for device in (GENERALUSER_GS_DEVICE,MUSESCORE_LITE_DEVICE,'synth:ydp-grand'):
         if 0 in available_programs(device):
             melody_program=0
@@ -267,7 +300,9 @@ def default_audio():
             device='synth:piano-small';melody_program=1 if 1 in piano else 0
         else:
             device=DEFAULT_DEVICE if available_programs() else 'default';melody_program=1
-    return {role:settings.get(role,dict(device=device,program=0 if role=='chords' else melody_program)) for role in TRACK_ROLES}
+    for role in TRACK_ROLES:
+        settings.setdefault(role,dict(device=device,program=0 if role=='chords' else melody_program))
+    return settings
 
 def save_defaults(settings):
     from lingfeng.audio.events import complete_track_values
@@ -275,10 +310,10 @@ def save_defaults(settings):
     state=dict(registry(),defaults=settings);_write(state);registry()['defaults']={k:dict(v) for k,v in settings.items()}
 
 def export_instruments(project,which,start,end):
-    from lingfeng.audio.midi import export_tracks
+    from lingfeng.audio.midi import export_tracks, track_window
     used=[]
     for _,role,notes in export_tracks(project,which):
-        if not any(n.start<end and n.end>start for n in notes):continue
+        if not track_window(role,notes,start,end):continue
         spec=project.audio_for(role);device=spec['device']
         if not is_synth_source(device):raise ValueError(tr('所选轨道使用 Windows MIDI，离线导出需先选择合成音源，或改用 Windows 实时录制。'))
         item=dict(instrument(spec['program'],device),pack=pack(device))
@@ -298,6 +333,7 @@ def credits_text(project,which,start,end,mode):
     lines=['Lingfeng audio export — synthesis source credits / 合成音源许可说明','',commercial_notice(project,which,start,end,mode),'']
     if mode!='windows':
         notice_files={GENERALUSER_GS_DEVICE:'GeneralUser-GS-LICENSE.txt',
+                      'synth:generaluser-gs-drums':'GeneralUser-GS-LICENSE.txt',
                       MUSESCORE_LITE_DEVICE:'MuseScore_General_Lite.copyright'}
         notices={}
         for item in export_instruments(project,which,start,end):

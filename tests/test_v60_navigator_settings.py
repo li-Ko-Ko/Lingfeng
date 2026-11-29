@@ -112,5 +112,46 @@ class NavigatorSettingsTests(unittest.TestCase):
                 self.assertEqual(w.navigator_height,height)
                 self.assertEqual(set(w.navigator.visible_tracks),set(tracks))
 
+    def test_appearance_restored_and_applied_to_all_navigators(self):
+        save_preferences(self.folder,{'navigator_colors':['broken'],'navigator_layout':'unknown'})
+        w=self.window()
+        self.assertEqual(w.navigator_layout,'pitch')
+        self.assertEqual(w.navigator_colors['vocal'],'#438F7E')
+        w.navigator.grab()
+        before=w.navigator.cache_renders
+        w.set_navigator_appearance('stacked',{'instrument':'#6699aa','vocal':'invalid','chords':None})
+        w.navigator.grab()
+        self.assertGreater(w.navigator.cache_renders,before)
+        self.assertEqual(w.navigator_colors,{'instrument':'#6699AA','vocal':'#438F7E','chords':'#426BAA'})
+        reopened=self.window()
+        for navigator in [*w._navigators,*reopened._navigators]:
+            self.assertEqual(navigator.navigator_layout,'stacked')
+            self.assertEqual(navigator.track_colors,w.navigator_colors)
+
+    def test_edit_navigator_colors_and_midi_import_values_in_settings(self):
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QCheckBox
+        from lingfeng.ui.navigator_settings import NavigatorColorEditor
+        from lingfeng.ui.piano_roll import NAVIGATOR_DEFAULT_COLORS
+        w=self.window()
+        w.open_settings('导航器')
+        dialog=w.settings_dialog
+        colors=dialog.scroll.findChild(NavigatorColorEditor)
+        self.assertIsNotNone(colors)
+        colors.buttons['vocal'].click()
+        self.assertFalse(colors.picker.isWindow())
+        colors.picker.setCurrentColor(QColor('#401060'))
+        colors.apply_color()
+        self.assertEqual(load_preferences(self.folder)['navigator_colors']['vocal'],'#401060')
+        colors.reset_colors()
+        self.assertEqual(w.navigator_colors,NAVIGATOR_DEFAULT_COLORS)
+        w.open_settings('音源与输入')
+        boxes={b.text():b for b in dialog.scroll.findChildren(QCheckBox) if b.text().startswith('1/')}
+        self.assertEqual([label for label,b in boxes.items() if b.isChecked()],['1/2','1/4','1/8','1/16'])
+        # Click through the controls so their ordinary QAction handlers persist the change.
+        for label in ('1/2','1/4','1/8','1/16'):boxes[label].click()
+        self.assertEqual(load_preferences(self.folder)['midi_import_triplets'],[])
+        self.assertEqual(self.window().midi_import_triplets,())
+
 
 if __name__=='__main__':unittest.main()

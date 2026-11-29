@@ -117,7 +117,11 @@ class EditorKeys(QObject):
         if not getattr(w,'workspace_ready',False) or QApplication.activeModalWidget() or QApplication.activePopupWidget():return False
         focus=QApplication.focusWidget()
         window=focus.window() if focus else QApplication.activeWindow()
-        if window not in (w,w.melody_window,w.harmony_window,w.score_tools,*w.score_floats.values(),*w.melody_floats.values()):return False
+        drum_window=w.drum_window
+        floating_lane=focus is not None and drum_window is not None and focus is getattr(getattr(drum_window,'arrangement',None),'lane',None)
+        from lingfeng.ui.drum_lane import DrumLane
+        drum_lane=focus if isinstance(focus,DrumLane) and focus.owner is w else None
+        if not floating_lane and window not in (w,w.melody_window,w.harmony_window,w.score_tools,*w.score_floats.values(),*w.melody_floats.values()):return False
         if event.type()==QEvent.Type.FocusIn:
             surface=w.edit_surface(obj)
             if window is w and w.workspace=='compose' and surface in ('melody','harmony','chords','timeline'):w.last_main_surface=surface
@@ -137,6 +141,7 @@ class EditorKeys(QObject):
         if Qt.Key.Key_1<=key<=Qt.Key.Key_7 and event.modifiers() in (Qt.KeyboardModifier.NoModifier,Qt.KeyboardModifier.KeypadModifier):
             from lingfeng.platform.chord_preferences import degree_chord_sizes
             from lingfeng.ui.piano_roll import ChordLane
+            if drum_lane is not None:return False
             roll=focus.editor if isinstance(focus,ChordLane) else w.active_roll()
             if roll.edit_target=='chords' and roll.selected_chords and (isinstance(focus,ChordLane) or focus in (roll,roll.viewport())):
                 event.accept()
@@ -151,6 +156,10 @@ class EditorKeys(QObject):
             command=next((key for key,value in w.keybindings.items() if key not in FIXED_COMMANDS and value and value==sequence),None)
         if command=='next_chord':
             from lingfeng.ui.piano_roll import ChordLane
+            if drum_lane is not None and drum_lane.selected:
+                event.accept()
+                if event.type()==QEvent.Type.KeyPress:drum_lane.next_block()
+                return True
             roll=w.active_roll()
             if roll.edit_target=='chords' and roll.selected_chords and (isinstance(focus,ChordLane) or focus in (roll,roll.viewport())):
                 event.accept()
@@ -162,9 +171,15 @@ class EditorKeys(QObject):
             command=next((key for key,value in w.keybindings.items() if value=='Shift+3'),None)
         if command is None:return False
         command=ALIASES.get(command,command)
+        lane_commands=('copy_selection','cut_selection','paste_selection','select_all','delete','split','merge','left','right','edit_chord')
+        if floating_lane and command not in lane_commands:return False
         event.accept()
         if event.type()==QEvent.Type.KeyPress:
-            if command in GLOBAL_COMMANDS:
+            if drum_lane is not None and command in lane_commands:
+                drum_lane.command(command)
+            elif drum_lane is not None and command not in GLOBAL_COMMANDS and command not in ('play','replay','beginning','cycle_roll','switch_input'):
+                return True
+            elif command in GLOBAL_COMMANDS:
                 if not event.isAutoRepeat():
                     if command=='save_as':w.save(True)
                     else:getattr(w,command)()

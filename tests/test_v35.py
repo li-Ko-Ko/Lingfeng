@@ -125,6 +125,9 @@ class InterfaceTests(unittest.TestCase):
     def test_roll_and_score_keep_lydian_sharp_four_under_flat_preference(self):
         p=Project();p.contexts[0].mode='Lydian';p.notes=[Note(0,960,54,flat=True)]
         self.w.replace_project(p);theme.set_accidental_preference('flat')
+        self.assertEqual(self.w.roll.note_degree_label(54,0,960),'7')
+        self.addCleanup(self.w.relative_major_action.setChecked,True)
+        self.w.relative_major_action.setChecked(False)
         self.assertEqual(self.w.roll.note_degree_label(54,0,960),'♯4')
         layout=ScoreLayout(p);img=QImage(PAPER_W,PAPER_H,QImage.Format.Format_ARGB32);painter=QPainter(img);layout.draw(painter,0);painter.end()
         self.assertIn('4',[s[0] for s in layout.glyph_sizes]);self.assertNotIn('5',[s[0] for s in layout.glyph_sizes if s[0]!='0'])

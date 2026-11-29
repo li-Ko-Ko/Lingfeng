@@ -81,7 +81,7 @@ class GestureTests(unittest.TestCase):
         self.assertEqual(controls.options.menu().actions()[0].menu(),controls.visibility_menu)
         self.assertFalse(self.r.panels['velocity']);controls.panel_actions['velocity'].trigger();self.assertTrue(self.r.panels['velocity'])
         menu=self.r.timeline_menu(QPoint(200,10));labels=[a.text() for a in menu.actions()]
-        for text in ['设置所选小节拍号与调性…','在此小节前插入…','在此小节后插入…']:self.assertIn(text,labels)
+        for text in ['设置所选小节拍号…','设置所选小节调号…','在此小节前插入…','在此小节后插入…']:self.assertIn(text,labels)
         for text in ['选区单位','保存选区分组…','调用选区分组']:self.assertNotIn(text,labels)
         controls.close()
 

@@ -113,11 +113,39 @@ class InteractionTests(unittest.TestCase):
     def test_loop_checkbox_cancels_live_schedule_without_moving_anchor(self):
         w=self.w;w.project.bpm=300;w.set_loop_range((0,960));w.seek(0);w.toggle_play();worker=w.transport.thread;anchor=w.play_anchor
         w.loop.setChecked(False);self.assertTrue(until(lambda:w.transport.position()>1100));self.assertIs(w.transport.thread,worker);self.assertEqual(w.play_anchor,anchor);self.assertTrue(w.transport.playing)
+
+    def test_whole_song_restarts_at_bar_one_and_follows_live_length(self):
+        w=self.w
+        w.project.bpm=300
+        with patch.object(w,'save_preferences'):
+            w.repeat_project_action.setChecked(True)
+            w.seek(w.project.end-48)
+            w.toggle_play()
+            worker=w.transport.thread
+            self.assertTrue(until(lambda:w.transport.position()<PPQ))
+            w.playback_tick()
+            self.assertLess(w.playhead,PPQ)
+            self.assertIs(w.transport.thread,worker)
+            self.assertTrue(w.transport.playing)
+            w.mutate('Append bar',lambda p:p.insert_measure(len(p.measures)))
+            self.assertTrue(until(lambda:w.transport.end_tick==w.project.end))
+            w.set_loop_range((100,500))
+            self.assertEqual(w.transport.requested_bounds,(True,100,500))
+            w.repeat_project_action.setChecked(False)
+            self.assertEqual(w.transport.requested_bounds,(True,100,500))
+            w.loop.setChecked(False)
+            self.assertEqual(w.transport.requested_bounds,(False,0,None))
+            w.seek(w.project.end-48)
+            self.assertTrue(until(lambda:not w.transport.thread.is_alive()))
+            APP.processEvents()
+            self.assertFalse(w.transport.playing)
     def test_language_rebuild_does_not_reconfigure_active_loop(self):
         w=self.w;w.set_loop_range((3840,7680));w.seek(3840);w.toggle_play();bounds=w.transport.requested_bounds;worker=w.transport.thread
         w.change_language('en',False);self.assertEqual(w.transport.requested_bounds,bounds);self.assertIs(w.transport.thread,worker);self.assertTrue(w.loop.isChecked())
     def test_chord_root_degrees_use_start_key_and_raw_hit_near_boundary(self):
         w=self.w;p=w.project;p.set_context([[0,960]],tonic=53,mode='Dorian');p.set_context([[960,p.end]],tonic=55,mode='Aeolian');p.chords=[Chord(0,1920,53),Chord(1920,1920,55)];w.refresh();w.seek(2400)
+        self.addCleanup(w.relative_major_action.setChecked,w.relative_major_action.isChecked())
+        w.relative_major_action.setChecked(False)
         for r in (w.roll,w.harmony_window.roll):
             menu=r.lane.context_menu(QPoint(round(r.lane.x_at(1890)),18));actions=menu.root_menu.actions();self.assertEqual(len(actions),12)
             self.assertEqual(actions[0].text(),'1 · F');self.assertEqual(actions[7].text(),'5 · C');self.assertEqual(actions[1].text(),'#1 · F#');self.assertEqual(actions[1].data(),6)

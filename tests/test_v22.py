@@ -111,9 +111,43 @@ class InterfaceTests(unittest.TestCase):
         r=self.w.roll;r.selected_ids={self.w.project.notes[0].id};r.refresh();point=QPoint(round(r.x_at(480)),10)
         r.selection=[[0,3840]];one=r.timeline_menu(point);r.selection=[[0,7680]];many=r.timeline_menu(point)
         self.assertEqual(labels(one),labels(many));self.assertTrue(find(many,'选中小节音符').isEnabled())
-        self.assertTrue(find(many,'设置所选小节拍号与调性…').isEnabled())
+        for label in ('设置所选小节拍号…','设置所选小节调号…'):
+            self.assertTrue(find(many,label).isEnabled())
         for text in ('将本小节调性应用至后续所有小节','将本小节拍号应用至后续所有小节','在此小节前插入…','在此小节后插入…'):
             self.assertTrue(find(one,text).isEnabled());self.assertFalse(find(many,text).isEnabled())
+
+    def test_separate_bar_commands_preserve_keys_and_meters_on_disjoint_bars(self):
+        from lingfeng.ui.dialogs import MarkerDialog
+        from PySide6.QtWidgets import QDialog
+        w=self.w
+        w.project.set_markers([2],tonic=53,mode='Dorian',numerator=3,denominator=4)
+        w.refresh()
+        before=[w.project.marker_value(i) for i in range(3)]
+        def accept_meter(dialog):
+            self.assertFalse(hasattr(dialog,'tonic'))
+            dialog.numerator.setValue(5)
+            return QDialog.DialogCode.Accepted
+        def accept_key(dialog):
+            self.assertFalse(hasattr(dialog,'numerator'))
+            dialog.tonic.setCurrentIndex(dialog.tonic.findData(52))
+            return QDialog.DialogCode.Accepted
+        def select(label):
+            roll=w.main_roll
+            roll.selection=[w.project.starts[i:i+2] for i in (0,2)]
+            menu=roll.timeline_menu(QPoint(round(roll.x_at(120)),10))
+            find(menu,label).trigger()
+        with patch.object(MarkerDialog,'exec',accept_key),patch.object(w,'confirm_meter_trim',side_effect=AssertionError):
+            select('设置所选小节调号…')
+        for index in (0,2):
+            self.assertEqual(w.project.marker_value(index)[:2],before[index][:2])
+            self.assertEqual(w.project.marker_value(index)[2],52)
+        self.assertEqual(w.project.marker_value(1),before[1])
+        w.undo()
+        with patch.object(MarkerDialog,'exec',accept_meter):
+            select('设置所选小节拍号…')
+        for index in (0,2):
+            self.assertEqual(w.project.marker_value(index),(5,4,*before[index][2:]))
+        self.assertEqual(w.project.marker_value(1),before[1])
     def test_open_existing_harmony_locates_without_seeking_in_each_container(self):
         w=self.w;p=w.project;p.chords.append(Chord(24000,3840));w.refresh();cid=p.chords[-1].id;head=w.playhead
         for floating in (False,True):
@@ -129,13 +163,14 @@ class InterfaceTests(unittest.TestCase):
         w.roll.selected_ids={w.project.notes[0].id};w.roll.refresh();w.harmony_window.transport_controls.follow.setChecked(True)
         offset=r.horizontalScrollBar().value();w.change_language('en',False);QTest.qWait(40)
         self.assertEqual(w.harmony_window.roll.horizontalScrollBar().value(),offset);self.assertTrue(w.harmony_window.transport_controls.follow.isChecked());self.assertEqual(w.roll.selected_ids,{w.project.notes[0].id})
-    def test_click_deselect_and_tab_preview_block_and_actual_menu_previews_multiple(self):
+    def test_click_select_previews_deselect_and_tab_are_silent_and_menu_previews_multiple(self):
         w=self.w;heard=[];holds=[];actual=[];lane=w.chord_lane;point=QPoint(round(lane.x_at(960)),25)
         with patch.object(w.transport,'begin_audition',side_effect=lambda pitches,harmony=False:heard.append(list(pitches))),patch.object(w.transport,'extend_audition',side_effect=lambda h,sec:holds.append(sec)),patch.object(w.transport,'begin_chords_audition',side_effect=lambda cs,bpm:actual.append((cs,bpm))):
-            w.activateWindow();QTest.mouseClick(lane,Qt.MouseButton.LeftButton,pos=point);QTest.mouseClick(lane,Qt.MouseButton.LeftButton,pos=point)
-            self.assertEqual(heard,[w.project.chords[0].pitches]*2);self.assertAlmostEqual(holds[0],4*60/w.project.bpm)
+            w.activateWindow();QTest.mouseClick(lane,Qt.MouseButton.LeftButton,pos=point);QTest.qWait(APP.doubleClickInterval()+40)
+            QTest.mouseClick(lane,Qt.MouseButton.LeftButton,pos=point);QTest.qWait(APP.doubleClickInterval()+40)
+            self.assertEqual(heard,[w.project.chords[0].pitches]);self.assertAlmostEqual(holds[0],4*60/w.project.bpm)
             lane.selection_event({w.project.chords[0].id});lane.setFocus();APP.processEvents();QTest.keyClick(lane,Qt.Key.Key_Tab)
-            self.assertEqual(heard[-1],w.project.chords[1].pitches)
+            self.assertEqual(lane.editor.selected_chords,{w.project.chords[1].id});self.assertEqual(len(heard),1)
             lane.selection_event({c.id for c in w.project.chords});menu=lane.context_menu(point);find(menu,'试听和弦').trigger()
             self.assertEqual([c.id for c in actual[0][0]],[c.id for c in w.project.chords])
     def test_score_bar_menu_keeps_fixed_commands_and_disables_single_target_operations(self):

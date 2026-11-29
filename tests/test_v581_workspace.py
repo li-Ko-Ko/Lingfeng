@@ -11,6 +11,7 @@ from lingfeng.music.abc_import import read_abc
 from lingfeng.music.model import Note, Project
 from lingfeng.platform.i18n import tr
 from lingfeng.ui.main_window import MainWindow
+from lingfeng.ui.theme import PANEL_BORDERS, is_dark
 
 APP=QApplication.instance() or QApplication([])
 
@@ -52,15 +53,32 @@ class Workspace581Tests(unittest.TestCase):
         w.undo()
         self.assertEqual(w.melody_tabs.tabText(1),tr('乐器旋律'))
 
+    def test_melody_tab_rail_joins_header_in_docked_and_floating_windows(self):
+        w=self.window
+        for floating in (False,True):
+            w.melody_window.setFloating(floating)
+            w.melody_tabs.setCurrentIndex(1)
+            APP.processEvents()
+            tabs=w.melody_tabs
+            header=tabs.parentWidget()
+            edge=tabs.geometry().right()
+            y=tabs.geometry().bottom()
+            image=header.grab().toImage()
+            ink=PANEL_BORDERS[is_dark()].lower()
+            self.assertEqual(y,header.height()-1)
+            for x in (edge,edge+1,edge+2,header.width()//2):
+                self.assertEqual(image.pixelColor(x,y).name(),ink)
+
     def test_melodies_share_overview_time_and_have_separate_pitch_bands(self):
         nav=self.window.navigator
+        nav.set_appearance('stacked',nav.track_colors)
         segments=nav.segments()
         vocal=[segment[1:] for segment in segments if segment[0]==0]
         instrument=[segment[1:] for segment in segments if segment[0]==2]
         self.assertEqual(vocal[0][::2],instrument[0][::2])
         self.assertLess(vocal[0][1],instrument[0][1])
         self.assertLess(vocal[1][1],instrument[1][1])
-        self.assertNotEqual(nav.TRACK_COLORS[0],nav.TRACK_COLORS[2])
+        self.assertNotEqual(nav.track_colors['vocal'],nav.track_colors['instrument'])
 
     def test_file_menu_exports_model_abc_with_both_melodies(self):
         w=self.window

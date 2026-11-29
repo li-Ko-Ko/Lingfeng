@@ -2,10 +2,12 @@
 
 The static table keeps model/version imports dependency-free and deterministic.
 Legacy qualities lead the table so ambiguous MIDI keeps its existing labels.
-PyChord 1.4.2 supplies all other names, including aliases. Lingfeng's add2 keeps
-its original close-position 1 2 3 5 spelling; add9 retains upstream 1 3 5 9.
+PyChord 1.4.2 supplies the upstream names and aliases. Lingfeng also supports
+close-position add2 and the altered dominant seventh with both #9 and b13.
 See docs/THIRD_PARTY.md for upstream source and MIT licensing.
 """
+from lingfeng.music.tsumugi_qualities import build_aliases
+
 YUE2_QUALITIES = ('', 'm', 'dim', 'aug', '7', 'maj7', 'm7', 'dim7', 'm7b5',
                   'sus4', 'sus2', '6', 'm6', '7sus4', 'mM7')
 
@@ -113,7 +115,19 @@ QUALITY_RELATIONS = {'': ('1', '3', '5'),
  '13+11': ('1', '3', '5', 'b7', '9', '#11', '13'),
  '13#11': ('1', '3', '5', 'b7', '9', '#11', '13'),
  'maj13': ('1', '3', '5', '7', '9', '11', '13'),
- 'M13': ('1', '3', '5', '7', '9', '11', '13')}
+ 'M13': ('1', '3', '5', '7', '9', '11', '13'),
+ '7#9b13': ('1', '3', '5', 'b7', '#9', 'b13')}
+
+TSUMUGI_ALIASES, TSUMUGI_ADDITIONS = build_aliases(QUALITY_RELATIONS)
+QUALITY_RELATIONS.update(TSUMUGI_ADDITIONS)
+
+# PyChord's stored quality includes a natural 11. Spell it in symbols to
+# distinguish it from Tsumugi's six-note 7(b9,b13).
+EXPLICIT_SUFFIXES = {'7b9b13': '7(b9,11,b13)'}
+
+
+def written_quality(code):
+    return EXPLICIT_SUFFIXES.get(code, code)
 
 _MAJOR=(0,2,4,5,7,9,11)
 def _pitch(degree):
@@ -137,6 +151,26 @@ def yue2_lossless_quality(quality):
 
 # Display names are shared by editing, context menus and the complete catalogue.
 _BASE_LABELS={
+    '7(13)':'属七加十三和弦',
+    '7(9,13)':'属七加九与十三和弦',
+    '7(9,b13)':'属七加九降十三和弦',
+    '7(b9,13)':'属七降九加十三和弦',
+    '7(b9,b13)':'属七加降九与降十三和弦（六音）',
+    '7(#9,13)':'属七升九加十三和弦',
+    '7(#11,13)':'属七升十一加十三和弦',
+    '7(9,#11,b13)':'属九升十一降十三和弦',
+    'M7(b9)':'大七降九和弦',
+    'M7(9,13)':'大九加十三和弦',
+    'M7(9,#11)':'大九升十一和弦',
+    'M7(9,#11,13)':'大十三升十一和弦',
+    'm7(13)':'小七加十三和弦',
+    'm7(b9)':'小七降九和弦',
+    'm7(9,13)':'小九加十三和弦',
+    'mM7(9)':'小大七加九和弦',
+    'mM7(13)':'小大七加十三和弦',
+    '7-5(b13)':'属七降五降十三和弦',
+    'augM7(#9)':'增大七升九和弦',
+    'add9(#11)':'加九升十一和弦',
     '':'大三和弦','m':'小三和弦','7':'属七和弦','7b5':'属七降五和弦','maj7':'大七和弦',
     'm7':'小七和弦','mM7':'小大七和弦','dim':'减三和弦','m7b5':'半减七和弦','aug':'增三和弦',
     'sus2':'挂二和弦','sus4':'挂四和弦','add2':'加二和弦','6':'大六和弦','m6':'小六和弦',
@@ -152,7 +186,8 @@ _BASE_LABELS={
     'maj7#11':'大七升十一和弦','7b13':'属七降十三和弦','m7add11':'小七加十一和弦',
     'maj7add11':'大七加十一和弦','mM7add11':'小大七加十一和弦','maj7add13':'大七加十三和弦',
     '7b9#9':'属七降九升九和弦','7b9#11':'属七降九升十一和弦','7#9#11':'属七升九升十一和弦',
-    '9#11':'属九升十一和弦','11':'属十一和弦','m11':'小十一和弦','7b9b13':'属七降九降十三和弦',
+    '7#9b13':'属七升九降十三和弦',
+    '9#11':'属九升十一和弦','11':'属十一和弦','m11':'小十一和弦','7b9b13':'属七降九降十三和弦（含自然十一音）',
     '13':'属十三和弦','13b9':'属十三降九和弦','13#9':'属十三升九和弦',
     '13#11':'属十三升十一和弦','maj13':'大十三和弦',
 }

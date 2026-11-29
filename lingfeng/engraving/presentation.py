@@ -12,7 +12,7 @@ def segment_signature(p, first, last):
     """Compare the performed notes, notation and harmonic context."""
     a,b=p.starts[first],p.starts[last]
     events=[]
-    for notes in (p.notes,p.instrument_notes,p.harmony_notes()):
+    for notes in (p.notes,p.instrument_notes,p.harmony_notes(),p.drum_hits()):
         if any(n.start<a<n.end or n.start<b<n.end for n in notes):return None
         # Lyrics belong to verses. They may differ between identical performances.
         events.append(tuple(sorted((n.start-a,n.duration,n.pitch,n.velocity,n.flat) for n in notes if a<=n.start<b)))
@@ -24,7 +24,7 @@ def segment_signature(p, first, last):
             else:contexts.append(item)
     chords=tuple((max(a,c.start)-a,min(b,c.end)-a,c.root,c.quality,c.bass,c.flat,c.recognized,c.instrument_analysis)
                  for c in p.chords if c.start<b and c.end>a)
-    measures=tuple((m.numerator,m.denominator,m.section) for m in p.measures[first:last])
+    measures=tuple((m.numerator,m.denominator,m.ticks,m.section_points()) for m in p.measures[first:last])
     return b-a,tuple(events),tuple(contexts),chords,measures
 
 
@@ -42,7 +42,7 @@ def compression_candidate(p,bars,kind='repeat'):
         # Prefix matches on onset fingerprints avoid quadratic full-MIDI comparisons
         # when a user selects a long, nonrepeating song.
         starts=p.starts;events=[[] for _ in bars];first_onset=None
-        for track,notes in enumerate((p.notes,p.instrument_notes,p.harmony_notes())):
+        for track,notes in enumerate((p.notes,p.instrument_notes,p.harmony_notes(),p.drum_hits())):
             for n in notes:
                 bar=bisect.bisect_right(starts,n.start)-1
                 if a<=bar<z:
@@ -68,7 +68,7 @@ def compression_candidate(p,bars,kind='repeat'):
     if kind in ('dc','dc_nr') and a!=0:return None
     if not same_segment(p,a,mid,mid,z):return None
     # A D.C./D.S. al Fine form can only end the performed piece.
-    if kind!='repeat' and any(n.end>p.starts[z] for n in p.notes+p.instrument_notes+p.harmony_notes()):return None
+    if kind!='repeat' and any(n.end>p.starts[z] for notes in (p.notes,p.instrument_notes,p.harmony_notes(),p.drum_hits()) for n in notes):return None
     return dict(kind=kind,start=a,first_end=mid,hidden_start=mid,hidden_end=z,end=z)
 
 

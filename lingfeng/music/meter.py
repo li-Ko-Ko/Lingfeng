@@ -54,7 +54,7 @@ def moved_chord(project,chord,start,bounds=None):
     return rescan_chord(project,result)
 
 
-def losses(project,indices,numerator,denominator):
+def losses(project,indices,numerator,denominator,*,include_drums=False):
     """Count performed events that would lose time, before mutating anything."""
     from lingfeng.engraving.lyrics import LYRIC_TRACK_KEYS
     cuts=[];length=PPQ*4*numerator//denominator
@@ -62,10 +62,13 @@ def losses(project,indices,numerator,denominator):
         a,b=project.starts[i:i+2]
         if length<b-a:cuts.append((a+length,b))
     hit=lambda a,b:any(a<end and b>start for start,end in cuts)
-    return (sum(hit(n.start,n.end) for n in project.notes + project.instrument_notes),
+    counts=(sum(hit(n.start,n.end) for n in project.notes + project.instrument_notes),
             sum(hit(n.start,n.end) for n in project.harmony_notes()),
             sum(hit(e['tick'],e['tick']+e['duration']) for key,_ in LYRIC_TRACK_KEYS
                 for e in project.notation.get(key,[]) if e.get('kind')=='rap'))
+    if include_drums:
+        return (*counts, sum(hit(n.start,n.end) for n in project.drum_hits()) if cuts and project.drum_blocks else 0)
+    return counts
 
 
 def splice_events(notes,old_end,new_end):

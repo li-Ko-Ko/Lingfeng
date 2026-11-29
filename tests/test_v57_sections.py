@@ -42,7 +42,8 @@ class SectionNavigationTests(unittest.TestCase):
         for language in ('zh','en'):
             self.w.change_language(language,False);APP.processEvents();menu=self.menu()
             try:
-                self.assertEqual([a.text() for a in menu.actions()][1:3],[i18n.tr('段落标识'),i18n.tr('跳转小节')])
+                self.assertEqual([a.text() for a in menu.actions()][:4],
+                                 [i18n.tr(label) for label in ('设置所选小节拍号…','设置所选小节调号…','段落标识','跳转小节')])
                 self.assertIn('chorus',[a.text() for a in menu.section_menu.actions()])
                 actions=menu.section_jump_menu.actions()
                 self.assertEqual([a.data() for a in actions],[0,3,6,7])
@@ -64,6 +65,18 @@ class SectionNavigationTests(unittest.TestCase):
             actions=menu.section_jump_menu.actions();self.assertEqual(len(actions),1)
             self.assertEqual(actions[0].text(),i18n.tr('暂无段落标识'));self.assertFalse(actions[0].isEnabled())
         finally:menu.deleteLater()
+
+    def test_jump_and_assignment_keep_midbar_markers_at_their_ticks(self):
+        w=self.w
+        w.project.measures[3].set_section_points([(0,'verse'),(PPQ,'chorus')])
+        menu=self.menu()
+        try:menu.section_jump_menu.actions()[2].trigger()
+        finally:menu.deleteLater()
+        self.assertEqual(w.playhead,w.project.starts[3]+PPQ)
+        w.set_section([3],'bridge')
+        self.assertEqual(w.project.measures[3].section_points(),((0,'bridge'),(PPQ,'chorus')))
+        w.set_section([3],'')
+        self.assertEqual(w.project.measures[3].section_points(),())
 
     def test_jump_seeks_exact_mixed_meter_start_without_editing_selection_or_loop(self):
         w=self.w;w.open_harmony();w.set_loop_range((480,1920))

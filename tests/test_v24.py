@@ -58,12 +58,12 @@ class InterfaceTests(unittest.TestCase):
         w.change_language('en',False);self.assertTrue(w.chord_lane.velocity_visible);self.assertTrue(w.harmony_window.roll.lane.velocity_visible)
 
     def test_q_toggle_and_e_focus_reveal_and_activate_float_and_score_tabs(self):
-        w=self.w;w.roll.setFocus();w.tool.setCurrentIndex(w.tool.findData('smart'));APP.processEvents()
+        w=self.w;w.activateWindow();w.roll.setFocus();w.tool.setCurrentIndex(w.tool.findData('smart'));APP.processEvents()
         QTest.keyClick(w.roll,Qt.Key.Key_Q);self.assertEqual(w.roll.tool,'draw')
         QTest.keyClick(w.roll,Qt.Key.Key_Q);self.assertEqual(w.roll.tool,'smart')
         w.visibility_actions['harmony'].setChecked(False);w.editor_key_command('switch_input');APP.processEvents()
         self.assertTrue(w.visibility_actions['harmony'].isChecked());self.assertIs(w.active_roll(),w.harmony_window.roll);self.assertEqual(w.midi_input.target,'chords')
-        w.melody_window.setFloating(True);APP.processEvents();w.activateWindow();w.harmony_window.roll.setFocus();APP.processEvents()
+        w.melody_window.setFloating(True);APP.processEvents();w.harmony_window.activateWindow();w.harmony_window.roll.setFocus();APP.processEvents()
         w.editor_key_command('switch_input');APP.processEvents();self.assertIs(w.active_roll(),w.roll);self.assertEqual(w.midi_input.target,'melody')
         w.switch_workspace('score');w.open_score_roll('melody',0);w.editor_key_command('switch_input');self.assertEqual(w.score_tabs.currentIndex(),1)
         w.editor_key_command('switch_input');self.assertEqual(w.score_tabs.currentIndex(),0)

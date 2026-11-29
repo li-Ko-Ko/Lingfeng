@@ -27,7 +27,7 @@ class StandaloneDeliveryTests(unittest.TestCase):
         self.write('lingfeng/platform/en.json',b'{}')
         self.write('licenses/qt-6.9.2/manifest.json',b'[]')
         self.write('dist/'+self.version+'/Lingfeng/Lingfeng.exe',b'executable fixture')
-        for name in ('lingfeng/platform/en.json','assets/lingfeng.ico'):
+        for name in ('lingfeng/platform/en.json','assets/lingfeng.ico','assets/rhythm-dictionary.json'):
             self.write('dist/'+self.version+'/Lingfeng/_internal/'+name,(self.root/name).read_bytes())
         self.write('dist/'+self.version+'/Lingfeng/_internal/PySide6/Qt6Core.dll',b'Qt fixture')
         for ident in policy.APPROVED_PACKS:

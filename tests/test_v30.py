@@ -65,8 +65,8 @@ class InterfaceTests(unittest.TestCase):
     def test_shift_three_grid_only_and_docked_sync(self):
         w=self.w;w.open_harmony();self.focus(w.chord_lane);duration=w.length.currentData();grid=w.grid.currentData()
         QTest.keyClick(w.chord_lane,Qt.Key.Key_3,Qt.KeyboardModifier.ShiftModifier)
-        self.assertTrue(w.grid.triplet);self.assertTrue(w.harmony_window.grid.triplet);self.assertEqual(w.roll.grid,grid*2//3)
-        self.assertEqual(w.harmony_window.roll.grid,w.roll.grid);self.assertEqual(w.length.currentData(),duration)
+        self.assertTrue(w.grid.triplet);self.assertFalse(w.harmony_window.grid.triplet);self.assertEqual(w.roll.grid,grid*2//3)
+        self.assertEqual(w.main_roll.grid,w.roll.grid);self.assertEqual(w.length.currentData(),duration)
         QTest.keyClick(w.chord_lane,Qt.Key.Key_NumberSign,Qt.KeyboardModifier.ShiftModifier);self.assertFalse(w.grid.triplet)
         field=QLineEdit(w);field.show();self.focus(field);QTest.keyClick(field,Qt.Key.Key_3,Qt.KeyboardModifier.ShiftModifier);self.assertFalse(w.grid.triplet)
 
@@ -116,9 +116,9 @@ class InterfaceTests(unittest.TestCase):
 
     def test_batch_pattern_menu_rebuilds_all_and_undo_restores(self):
         w=self.w;lane=w.chord_lane;ids={c.id for c in w.project.chords};lane.selection_event(ids);self.focus(lane);before=w.project.to_dict()
-        menu=lane.context_menu(QPoint(80,25));a=next(a for a in menu.pattern_menu.actions() if a.text()=='上行琶音');self.assertTrue(a.isEnabled());a.trigger()
+        menu=lane.context_menu(QPoint(80,25));a=next(a for a in menu.pattern_menu.actions() if a.text()=='Ascending arpeggio');self.assertTrue(a.isEnabled());a.trigger()
         self.assertTrue(all(c.pattern=='up' and not c.recognized and analyze(c,w.project) is None for c in w.project.chords if c.id in ids));self.assertTrue(all(c.render_notes() for c in w.project.chords if c.id in ids));w.undo();self.assertEqual(w.project.to_dict(),before)
         w.project.change_meter(0,3,4,True);w.project.chords.append(Chord(w.project.starts[1],960));w.refresh();lane.selection_event({c.id for c in w.project.chords})
-        menu=lane.context_menu(QPoint(80,25));self.assertFalse(next(a for a in menu.pattern_menu.actions() if a.text()=='上行琶音').isEnabled())
+        menu=lane.context_menu(QPoint(80,25));self.assertFalse(next(a for a in menu.pattern_menu.actions() if a.text()=='Ascending arpeggio').isEnabled())
 
 if __name__=='__main__':unittest.main()

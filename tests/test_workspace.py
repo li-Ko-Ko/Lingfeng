@@ -91,7 +91,7 @@ class WorkspaceTests(unittest.TestCase):
     def tearDown(self):self.w.dirty=False;self.w.close();self.w.deleteLater();APP.processEvents()
     def test_order_default_visibility_and_two_floating_rolls(self):
         w=self.w;self.assertFalse(w.harmony_window.isVisible());self.assertFalse(w.roll.panels['velocity']);self.assertFalse(w.harmony_window.roll.panels['velocity'])
-        self.assertLess(w.navigator.mapTo(w,QPoint()).y(),w.timeline.mapTo(w,QPoint()).y());self.assertEqual([w.tracks.widget(i) for i in range(w.tracks.count())],[w.melody_window,w.chord_lane,w.harmony_window])
+        self.assertLess(w.navigator.mapTo(w,QPoint()).y(),w.timeline.mapTo(w,QPoint()).y());self.assertEqual([w.tracks.widget(i) for i in range(w.tracks.count())],[w.melody_window,w.chord_lane])
         w.open_harmony();w.melody_window.setFloating(True);w.harmony_window.setFloating(True);QTest.qWait(30)
         self.assertTrue(w.roll.lane.isVisible());self.assertTrue(w.harmony_window.top_lane.isVisible())
         self.assertEqual(w.harmony_window.top_lane.y(),w.harmony_window.roll.timeline_height)

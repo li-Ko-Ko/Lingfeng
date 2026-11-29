@@ -8,7 +8,7 @@ import copy
 
 BLOCKS = {
     'chord': (
-        dict(id='edit', title='编辑与试听', labels=('编辑和弦…', '在和弦卷帘中编辑', '试听和弦'), groupable=False, grouped=False),
+        dict(id='edit', title='编辑与试听', labels=('编辑和弦…', '在和弦卷帘中编辑', '试听和弦','管理和弦','管理和弦节奏型'), groupable=False, grouped=False),
         dict(id='clipboard', title='复制与粘贴', labels=('复制所选和弦', '剪切所选和弦', '在此和弦开头覆盖粘贴', '在此粘贴和弦', '在定位线处粘贴和弦'), groupable=False, grouped=False),
         dict(id='split_merge', title='分割与合并', labels=('在定位线处分割和弦', '二等分和弦', '合并相邻和弦'), groupable=False, grouped=False),
         dict(id='dynamics', title='力度', labels=('修改力度',), groupable=True, grouped=False),
@@ -19,6 +19,16 @@ BLOCKS = {
         dict(id='insertion', title='插入', labels=('插入空白和弦', '在定位线处插入空白和弦'), groupable=True, grouped=True),
         dict(id='display', title='显示', labels=('和弦轨力度窗格',), groupable=True, grouped=False),
         dict(id='delete', title='删除', labels=('删除所选和弦',), groupable=False, grouped=False),
+    ),
+    'drum': (
+        dict(id='edit',title='编辑与试听',labels=('编辑节奏块…','打开节奏卷帘','试听','循环试听当前鼓型','停止试听','管理鼓型…'),groupable=False,grouped=False),
+        dict(id='clipboard',title='复制与粘贴',labels=('复制所选节奏块','剪切所选节奏块','在此节奏块开头覆盖粘贴','在此粘贴节奏块','在定位线处粘贴节奏块'),groupable=False,grouped=False),
+        dict(id='split_merge',title='分割与合并',labels=('二等分节奏块','合并相邻节奏块'),groupable=False,grouped=False),
+        dict(id='properties',title='节奏块属性',labels=('应用鼓型','块尾加花（Fill）'),groupable=True,grouped=False),
+        dict(id='movement',title='节奏块移动',labels=('节奏块移动',),groupable=False,grouped=False),
+        dict(id='patterns',title='鼓型',labels=('另存为鼓型…',),groupable=False,grouped=False),
+        dict(id='insertion',title='插入',labels=('插入',),groupable=False,grouped=False),
+        dict(id='delete',title='删除',labels=('删除节奏块',),groupable=False,grouped=False),
     ),
     'note': (
         dict(id='edit', title='编辑', labels=('编辑音符…',), groupable=False, grouped=False),

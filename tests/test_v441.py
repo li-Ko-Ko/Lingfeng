@@ -7,6 +7,7 @@ from PySide6.QtCore import QPoint,QEvent
 from PySide6.QtWidgets import QApplication,QDialog
 from lingfeng.music.model import Project, Chord, Context, MODES, Note
 import lingfeng.ui.theme as theme
+from lingfeng.platform.chord_preferences import relative_major_enabled, set_relative_major
 from lingfeng.ui.dialogs import ChordDialog, chord_edit_defaults
 from lingfeng.ui.progression_dialogs import CaptureProgressionDialog, ProgressionDialog, ProgressionManagerDialog
 from lingfeng.ui.piano_roll import PianoRoll
@@ -20,6 +21,9 @@ EXPECTED={
  'Lydian':('1 #1 2 #2 3 4 #4 5 #5 6 #6 7','1 b2 2 b3 3 4 #4 5 b6 6 b7 7'),
  'Mixolydian':('1 #1 2 #2 3 4 #4 5 #5 6 b7 7','1 b2 2 b3 3 4 b5 5 b6 6 b7 7'),
  'Aeolian':('1 #1 2 b3 3 4 #4 5 b6 6 b7 7','1 b2 2 b3 3 4 b5 5 b6 6 b7 7'),
+ 'Locrian':('1 b2 2 b3 3 4 b5 5 b6 6 b7 7','1 b2 2 b3 3 4 b5 5 b6 6 b7 7'),
+ 'Harmonic minor':('1 #1 2 b3 3 4 #4 5 b6 6 #6 7','1 b2 2 b3 3 4 b5 5 b6 6 b7 7'),
+ 'Phrygian dominant':('1 b2 2 #2 3 4 #4 5 b6 6 b7 7','1 b2 2 b3 3 4 b5 5 b6 6 b7 7'),
 }
 RECIPE=[dict(name='Cadence',sequence='ii V I')]
 
@@ -31,6 +35,9 @@ def labels(combo):return [combo.itemText(i).split(' · ')[0] for i in range(comb
 def ascii_degree(text):return text.replace('♯','#').replace('♭','b')
 
 class ModalTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(set_relative_major,relative_major_enabled())
+        set_relative_major(False)
     def tearDown(self):theme.set_accidental_preference('sharp');APP.sendPostedEvents(None,QEvent.Type.DeferredDelete)
     def test_all_four_surfaces_match_approved_tables_in_all_keys(self):
         self.assertEqual(set(EXPECTED),set(MODES))
@@ -103,6 +110,7 @@ class ModalTests(unittest.TestCase):
         p=project(53,'Aeolian')
         with patch.object(MainWindow,'save_preferences'):
             w=MainWindow(p);w.timer.stop();w.autosave.stop();w.change_language('zh',False)
+            w.relative_major_action.setChecked(False)
             try:
                 for preference in ('sharp','flat'):
                     theme.set_accidental_preference(preference);wanted=EXPECTED['Aeolian'][preference=='flat'].split()

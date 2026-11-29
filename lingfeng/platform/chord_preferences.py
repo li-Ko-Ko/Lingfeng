@@ -14,6 +14,41 @@ _velocities = dict(DEFAULT_VELOCITIES)
 _quick = list(DEFAULT_QUICK_QUALITIES)
 _include_instrument = False
 _degree_chord_sizes = (3,) * 7
+_relative_major = True
+_aliases = {}
+
+
+def custom_aliases():
+    return dict(_aliases)
+
+
+def set_quality_aliases(quality, names):
+    from lingfeng.music.chord_aliases import replace_aliases
+    global _aliases
+    _aliases = replace_aliases(_aliases, quality, names)
+
+
+def relative_major_enabled():
+    return _relative_major
+
+
+def set_relative_major(enabled):
+    global _relative_major
+    _relative_major = enabled is not False
+
+
+def display_context(context):
+    """Return the degree reference for creation views without changing the score."""
+    from lingfeng.music.model import IONIAN_AUGMENTED, MODE_MAJOR_OFFSETS, VARIANT_BASE_MODES
+    if not _relative_major or context.mode in ('Ionian', IONIAN_AUGMENTED):
+        return context
+    from dataclasses import replace
+    mode = IONIAN_AUGMENTED if context.mode in VARIANT_BASE_MODES else 'Ionian'
+    pc = (context.tonic-MODE_MAJOR_OFFSETS[context.mode]) % 12
+    tonic = (context.tonic//12)*12 + pc
+    if tonic < 21:tonic += 12
+    if tonic > 108:tonic -= 12
+    return replace(context, tonic=tonic, mode=mode)
 
 
 def normalize_velocities(values):
@@ -34,9 +69,21 @@ def normalize_qualities(values, fallback=DEFAULT_QUICK_QUALITIES):
 
 
 def load_preferences(values):
-    global _velocities, _quick
+    global _velocities, _quick, _aliases
     values = values if isinstance(values, dict) else {}
     _velocities = normalize_velocities(values.get('default_velocities'))
+    _aliases = {}
+    raw = values.get('chord_quality_aliases')
+    if isinstance(raw, dict):
+        from lingfeng.music.chord_aliases import replace_aliases
+        from lingfeng.music.quality_catalog import QUALITIES
+        for alias, code in raw.items():
+            if isinstance(alias, str) and isinstance(code, str) and code in QUALITIES:
+                try:
+                    _aliases.update(replace_aliases(_aliases, code, [alias]))
+                except ValueError:
+                    continue
+    set_relative_major(values.get('relative_major_display'))
     set_include_instrument_in_recognition(values.get('include_instrument_in_recognition'))
     set_degree_chord_sizes(values.get('degree_chord_sizes'))
     if isinstance(values.get('quick_chord_qualities'), list):
@@ -54,7 +101,8 @@ def load_preferences(values):
 def set_preferences(values):
     values = values if isinstance(values, dict) else {}
     load_preferences({'include_instrument_in_recognition': _include_instrument,
-                      'degree_chord_sizes': _degree_chord_sizes, **values})
+                      'chord_quality_aliases': _aliases,
+                      'degree_chord_sizes': _degree_chord_sizes, 'relative_major_display': _relative_major, **values})
 
 
 def set_degree_chord_sizes(values):
@@ -87,6 +135,9 @@ def set_include_instrument_in_recognition(enabled):
 
 def settings_dict(*, include_recognition=False):
     settings = {'default_velocities': dict(_velocities), 'quick_chord_qualities': list(_quick)}
+    if _aliases or include_recognition:
+        settings['chord_quality_aliases'] = custom_aliases()
     if include_recognition:
+        settings['relative_major_display'] = _relative_major
         settings['include_instrument_in_recognition'] = _include_instrument
     return settings

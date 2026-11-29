@@ -6,8 +6,7 @@ import time
 from pathlib import Path
 from lingfeng.audio.com_runtime import com_apartment as _com_apartment
 from lingfeng.audio.events import source_gain_db
-from lingfeng.audio.midi import export_tracks, track_events
-from lingfeng.music.note_operations import window_notes
+from lingfeng.audio.midi import export_tracks, track_events, track_window
 from lingfeng.music.model import PPQ
 from lingfeng.platform.i18n import tr
 
@@ -23,9 +22,9 @@ def bounds(project,kind='all',first=1,last=None,loop=None,section=0):
         if not loop or not 0<=loop[0]<loop[1]<=project.end:raise ValueError(tr('请先在时间尺设置循环范围。'))
         return tuple(loop)
     if kind=='section':
-        entries=project.sections()
+        entries=project.section_tick_ranges()
         if not 0<=section<len(entries):raise ValueError(tr('请选择有效的段落。'))
-        _,a,b=entries[section];return project.starts[a],project.starts[b]
+        _,a,b=entries[section];return a,b
     raise ValueError(tr('导出范围无效。'))
 
 
@@ -33,7 +32,7 @@ def audio_notes(project,which,start,end):
     notes=[]
     seconds=60/project.bpm/PPQ
     for _,role,source in export_tracks(project,which):
-        for n in window_notes(source,start,end):notes.append((n.start*seconds,n.end*seconds,n.pitch,n.velocity/127*project.volume_for(role)/127,role))
+        for n in track_window(role,source,start,end):notes.append((n.start*seconds,n.end*seconds,n.pitch,n.velocity/127*project.volume_for(role)/127,role))
     return sorted(notes)
 
 def offline_pcm(project,which,start,end,cancel,progress,block=4096):
@@ -46,7 +45,7 @@ def offline_pcm(project,which,start,end,cancel,progress,block=4096):
     seconds=60/project.bpm/PPQ;events=[];engine=SynthEngine(channel_devices={channel:project.audio_for(role)['device'] for channel,role,_ in tracks},offline=True)
     try:
         for channel,role,source in tracks:
-            notes=window_notes(source,start,end)
+            notes=track_window(role,source,start,end)
             if not notes:continue
             if cancel.is_set():raise InterruptedError()
             spec=project.audio_for(role)
@@ -92,6 +91,7 @@ def _capture_pcm(project,which,start,end,cancel,progress):
     seconds=60/project.bpm/PPQ;duration=(end-start)*seconds
     events=Transport.window_events(track_events(tracks),start,end)
     settings={role:dict(value,device='default') for role,value in project.audio.items()}
+    if any(role=='drums' for _,role,_ in tracks):settings['drums']=dict(device='default',program=project.audio_for('drums')['program'])
     router=MidiRouter(settings)
     stop=threading.Event();errors=[];worker=None
     def play(origin):

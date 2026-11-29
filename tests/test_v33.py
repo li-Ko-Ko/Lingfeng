@@ -94,7 +94,7 @@ class WindowTests(unittest.TestCase):
         w.mount_panels();APP.processEvents()
 
     def test_each_docked_roll_controls_page_grid_and_triplets(self):
-        w=self.w;w.harmony_window.grid.setCurrentIndex(6);w.harmony_window.grid.set_triplet(True)
+        w=self.w;w.switch_workspace('score');w.show_score_panel('harmony');w.harmony_window.grid.setCurrentIndex(6);w.harmony_window.grid.set_triplet(True)
         for r in (w.main_roll,w.roll,w.harmony_window.roll):self.assertEqual((r.grid,r.grid_bars),(40,0))
         self.assertEqual(w.grid.currentData(),40);self.assertEqual(w.timeline.roll.grid,40)
         w.grid.setCurrentIndex(9)
@@ -102,10 +102,10 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(w.harmony_window.grid.bars,4)
 
     def test_floating_grids_are_local_and_redocking_inherits_destination(self):
-        w=self.w;w.harmony_window.setFloating(True);w.set_timeline_sync(False,w.harmony_window.roll)
+        w=self.w;w.switch_workspace('score');w.show_score_panel('harmony');w.toggle_score_panel_floating('harmony');w.set_timeline_sync(False,w.harmony_window.roll)
         w.harmony_window.grid.setCurrentIndex(7);self.assertEqual(w.harmony_window.roll.grid,30);self.assertEqual(w.main_roll.grid,240)
         w.grid.setCurrentIndex(3);w.grid.set_triplet(True);self.assertEqual(w.main_roll.grid,320);self.assertEqual(w.harmony_window.roll.grid,30)
-        w.harmony_window.setFloating(False);APP.processEvents()
+        w.toggle_score_panel_floating('harmony');APP.processEvents()
         self.assertEqual(w.harmony_window.roll.grid,320);self.assertEqual(w.harmony_window.grid.currentData(),320)
 
     def test_main_timeline_retains_scale_when_both_rolls_float(self):
@@ -119,9 +119,10 @@ class WindowTests(unittest.TestCase):
 
     def test_revealed_roll_and_language_rebuild_keep_page_scale(self):
         w=self.w;w.visibility_actions['harmony'].setChecked(False);w.grid.setCurrentIndex(5);w.grid.set_triplet(True)
-        w.open_harmony();self.assertEqual(w.harmony_window.roll.grid,80)
+        w.harmony_window.grid.setCurrentIndex(7);w.harmony_window.grid.set_triplet(False)
+        w.open_harmony();self.assertEqual(w.harmony_window.roll.grid,30)
         w.change_language('en',False)
-        self.assertEqual(w.timeline.roll.grid,80);self.assertEqual(w.grid.currentData(),80);self.assertEqual(w.harmony_window.grid.currentData(),80)
+        self.assertEqual(w.timeline.roll.grid,80);self.assertEqual(w.grid.currentData(),80);self.assertEqual(w.harmony_window.grid.currentData(),30)
 
     def assert_alignment(self,roll,lane):
         for tick in (0,240,960,2640,6000):

@@ -18,10 +18,16 @@ from lingfeng.ui.panes import FloatingPane, RollTransport, RollVolumeControls
 
 class HarmonyWindow(FloatingPane):
     """Second, nonmodal piano roll. Project and undo history belong to MainWindow."""
+    def setFloating(self,value):
+        if not value and self.owner.workspace=='compose' and not getattr(self.owner,'switching_workspace',False):
+            return
+        super().setFloating(value)
+
     def __init__(self,owner):
         super().__init__(tr('和弦钢琴卷帘'),owner,'harmony')
         self.owner=owner;self.loading=False;self.current_id='';self.initializing=True;self.view_ready=False
         self.setObjectName('harmonyDock')
+        self.title_bar.dock.hide()
         body=QWidget();self.setWidget(body);self.resize(1080,660);self.setMinimumWidth(0)
         layout=QVBoxLayout(body);layout.setContentsMargins(2,2,2,2);layout.setSpacing(3)
         self.header=QWidget();top=QHBoxLayout(self.header);top.setContentsMargins(5,0,0,0);top.setSpacing(8);title=QLabel(tr('和弦钢琴卷帘'));title.setStyleSheet('font-weight:600');top.addWidget(title)
@@ -30,8 +36,8 @@ class HarmonyWindow(FloatingPane):
         self.sync.setToolTip(tr('同步主界面的滚动、缩放与跟随播放游标；取消后独立控制。'))
         self.sync.toggled.connect(lambda value:owner.set_timeline_sync(value,self.roll))
         self.topLevelChanged.connect(self.sync_position)
-        top.addStretch();self.float_button=IconButton('float');self.float_button.activated.connect(lambda:owner.toggle_roll_floating(self));top.addWidget(self.float_button);layout.addWidget(self.header)
-        self.hide_button=IconButton('close');self.hide_button.setToolTip(tr('隐藏和弦卷帘'));self.hide_button.setAccessibleName(tr('隐藏和弦卷帘'));self.hide_button.activated.connect(lambda:owner.visibility_actions['harmony'].setChecked(False));top.addWidget(self.hide_button)
+        top.addStretch();self.float_button=IconButton('float',tab_action=True);self.float_button.activated.connect(lambda:owner.toggle_roll_floating(self));top.addWidget(self.float_button);layout.addWidget(self.header)
+        self.hide_button=IconButton('close',tab_action=True);self.hide_button.setToolTip(tr('隐藏和弦卷帘'));self.hide_button.setAccessibleName(tr('隐藏和弦卷帘'));self.hide_button.activated.connect(lambda:owner.visibility_actions['harmony'].setChecked(False));top.addWidget(self.hide_button)
         self.toolbar=QWidget();tools=FlowLayout(self.toolbar);tools.setContentsMargins(0,0,0,0);self.tool=QComboBox()
         for label,value in [(tr('智能工具'),'smart'),(tr('绘制工具'),'draw')]:self.tool.addItem(label,value)
         tools.addWidget(self.tool);tools.addWidget(QLabel(tr('时值')));self.length=DurationSelector();self.dotted=self.length.dotted_action;self.length.currentIndexChanged.connect(self.set_duration);tools.addWidget(self.length);self.grid=GridSelector()
@@ -48,7 +54,7 @@ class HarmonyWindow(FloatingPane):
         fold=self.view_controls.visibility_menu.addAction(tr('和弦识别'));fold.setCheckable(True);fold.setChecked(False);fold.toggled.connect(self.inspector.setVisible);self.recognition_action=fold;self.inspector.setVisible(False)
         options=self.transport_controls.options.menu();options.addAction(self.sync);options.addSeparator()
         options.addAction(self.roll.lane.velocity_action)
-        for key in ('velocity','ruler'):options.addAction(self.view_controls.panel_actions[key])
+        for key in ('chords','drums','velocity','ruler'):options.addAction(self.view_controls.panel_actions[key])
         options.addAction(self.recognition_action)
         self.tool.currentIndexChanged.connect(lambda:setattr(self.roll,'tool',self.tool.currentData()))
         self.grid.currentIndexChanged.connect(self.set_grid)
@@ -62,6 +68,7 @@ class HarmonyWindow(FloatingPane):
         self.roll.audition.connect(lambda pitches:owner.transport.begin_audition(pitches,True));self.roll.auditionReleased.connect(lambda:owner.transport.end_audition(True));self.roll.playheadChanged.connect(owner.seek)
         self.roll.markerRequested.connect(owner.edit_marker);self.roll.insertMeasureRequested.connect(owner.insert_measure);self.roll.playRequested.connect(owner.play_from)
         self.roll.contextRequested.connect(owner.edit_context)
+        self.roll.markerEditRequested.connect(owner.edit_context)
         self.roll.harmonyRequested.connect(owner.open_harmony);self.roll.viewChanged.connect(lambda:owner.sync_views(self.roll))
         self.roll.selectionChanged.connect(owner.harmony_selection_changed)
         self.set_panel_defaults()
@@ -76,7 +83,7 @@ class HarmonyWindow(FloatingPane):
         return pitches[len(pitches)//2] if pitches else 55
 
     def set_panel_defaults(self):
-        self.roll.set_panel('chords',False)
+        self.roll.set_panel('chords',True)
 
     def sync_position(self,floating):
         if not self.initializing:self.schedule_center(30)

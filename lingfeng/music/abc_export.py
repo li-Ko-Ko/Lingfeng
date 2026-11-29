@@ -7,11 +7,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from lingfeng.engraving.lyrics import events, lyric_track
-from lingfeng.music.abc_import import _key
+from lingfeng.music.abc_import import PARTIAL_MEASURE_INSTRUCTION, _key
 from lingfeng.music.abc_sections import normalize_section_mappings, section_key, section_lookup
 from lingfeng.music.chord_spelling import tone_for
-from lingfeng.music.model import FLAT, PPQ, QUALITIES, SHARP, section_name
-from lingfeng.music.quality_catalog import YUE2_QUALITIES, yue2_lossless_quality
+from lingfeng.music.model import FLAT, MODE_KEY_LABELS, PPQ, QUALITIES, SHARP, VARIANT_BASE_MODES
+from lingfeng.music.quality_catalog import YUE2_QUALITIES, written_quality, yue2_lossless_quality
 from lingfeng.platform.i18n import tr
 
 
@@ -52,12 +52,12 @@ def abc_track_project(project, which):
 _WHOLE = 4 * PPQ
 _DURATIONS = (48, 32, 24, 16, 12, 8, 6, 4, 3, 2, 1)
 _MODE_SUFFIX = {'Ionian': '', 'Aeolian': 'm', 'Dorian': 'dor', 'Phrygian': 'phr',
-                'Lydian': 'lyd', 'Mixolydian': 'mix'}
+                'Lydian': 'lyd', 'Mixolydian': 'mix', 'Locrian': 'loc'}
 
 
 def _key_symbol(context):
     pc = context.tonic % 12
-    suffix = _MODE_SUFFIX[context.mode]
+    suffix = _MODE_SUFFIX[VARIANT_BASE_MODES.get(context.mode, context.mode)]
     candidates = [name+suffix for name in dict.fromkeys((SHARP[pc], FLAT[pc]))]
     return min(candidates, key=lambda symbol: sum(map(abs, _key(symbol)[2].values())))
 
@@ -89,6 +89,7 @@ def sheetsage_chord_changes(project):
 
 def _grid_ticks(project):
     ticks = {*project.starts, *(c.start for c in project.contexts)}
+    ticks.update(start for _, start, _ in project.section_tick_ranges())
     for notes in (project.notes, project.instrument_notes, [c for c in project.chords if not c.empty]):
         for note in notes:
             ticks.update((note.start, note.end))
@@ -129,7 +130,7 @@ def _symbol(project, chord, sheetsage):
     if chord is None or chord.empty or (symbol := chord.display_symbol) is None:
         return '' if sheetsage else 'N.C.'
     context = project.context_at(chord.start + chord.duration//2 if sheetsage else chord.start)
-    quality = _sheet_quality(symbol.quality) if sheetsage else symbol.quality
+    quality = _sheet_quality(symbol.quality) if sheetsage else written_quality(symbol.quality)
     if quality == 'mM7':
         quality = 'm(maj7)'
     bass = '/' + tone_for(symbol.bass, context, chord).name if symbol.bass is not None else ''
@@ -181,13 +182,13 @@ def _duration_chunks(duration, denominator, sheetsage):
         yield from (str(value) if value != 1 else '' for _ in range(count))
 
 
-def _bar(notes, start, end, key, key_changes, symbols, denominator, sheetsage, lyrics):
-    if not notes and not key_changes and not any(symbols.values()):
+def _bar(notes, start, end, key, key_changes, symbols, denominator, sheetsage, lyrics, parts, full_measure, tonal_labels):
+    if full_measure and not notes and not key_changes and not any(symbols.values()) and not parts and not tonal_labels:
         return 'Z', []
     onsets = {}
     for note in notes:
         onsets.setdefault(max(start, note.start), []).append(note)
-    boundaries = sorted({start, end, *onsets, *key_changes, *symbols,
+    boundaries = sorted({start, end, *onsets, *key_changes, *symbols, *parts, *tonal_labels,
                          *(note.end for note in notes if note.end < end)})
     active, syllables, output, accidentals = {}, [], [], {}
     signature = _key(key)[2]
@@ -199,6 +200,10 @@ def _bar(notes, start, end, key, key_changes, symbols, denominator, sheetsage, l
             signature = _key(symbol)[2]
             accidentals.clear()
             output.append(f'[K:{symbol}]')
+        if left in parts:
+            output.append(f'"^Section: {_text(parts[left], chr(34))}"')
+        if left in tonal_labels:
+            output.append(f'"^Key: {tonal_labels[left]}"')
         if symbols.get(left):
             output.append(f'"{symbols[left]}"')
         durations = list(_duration_chunks(right-left, denominator, sheetsage))
@@ -271,11 +276,15 @@ def serialize_abc(project, *, sheetsage=False, section_mapping=None, which='both
     starts = project.starts
     mappings = normalize_section_mappings({'export': section_mapping})['export']
     labels = section_lookup(mappings)
-    keys = {}
+    keys, tonal_labels = {}, {}
+    previous_key = None
     for context in sorted(project.contexts, key=lambda item: item.start):
-        symbol = _key_symbol(context)
-        if not keys or symbol != next(reversed(keys.values())):
-            keys[context.start] = symbol
+        key_id = context.tonic % 12, context.mode
+        if key_id != previous_key:
+            keys[context.start] = _key_symbol(context)
+            if context.mode in VARIANT_BASE_MODES:
+                tonal_labels[context.start] = f'{SHARP[key_id[0]]}:{MODE_KEY_LABELS[context.mode]}'
+            previous_key = key_id
     key = keys[0]
     first = project.measures[0]
     lines = [] if sheetsage else ['%abc-2.1', '%%propagate-accidentals octave']
@@ -303,18 +312,22 @@ def serialize_abc(project, *, sheetsage=False, section_mapping=None, which='both
     meter = first.numerator, first.denominator
     for start, end, measure in zip(starts, starts[1:], project.measures):
         next_meter = measure.numerator, measure.denominator
+        full_measure = measure.ticks == measure.nominal_ticks
         bar_key = keys.get(start, key)
         changes = {tick: symbol for tick, symbol in keys.items() if start < tick < end}
-        if measure.section:
-            section = section_name(measure.section)
-            label = labels.get(section_key(section), section)
+        analyses = {tick: label for tick, label in tonal_labels.items() if start <= tick < end}
+        parts = {start+offset: labels.get(section_key(name), name) for offset, name in measure.section_points()}
+        if start in parts:
+            label = parts.pop(start)
             prefix = '% ' if sheetsage else '% section: '
             lines.append(prefix + ' '.join(label.split()))
         for track, (ident, _) in enumerate(voices):
             lines.append(f'V: {ident}')
+            if track == 0 and not sheetsage and not full_measure and end < starts[-1]:
+                lines.append('I:' + PARTIAL_MEASURE_INSTRUCTION)
             if next_meter != meter:
                 lines.append(f'M:{next_meter[0]}/{next_meter[1]}')
-            if bar_key != key:
+            if start and start in keys:
                 lines.append(f'K:{bar_key}')
             if not sheetsage and start==0 and track==0:
                 # abc2midi ignores this command outside the tune. Keep the
@@ -322,8 +335,10 @@ def serialize_abc(project, *, sheetsage=False, section_mapping=None, which='both
                 lines.append('%%MIDI gchordoff')
             symbols = _symbols(project, start, end, sheetsage, overrides) if track == 0 and 'chords' in roles else {}
             music, syllables = _bar(next(streams[track]), start, end, bar_key, changes, symbols,
-                                    denominator, sheetsage, lyrics[track])
-            lines.append(music+'|')
+                                    denominator, sheetsage, lyrics[track], parts if track == 0 else {}, full_measure,
+                                    analyses if track == 0 else {})
+            barline = '|]' if end == starts[-1] and not full_measure else '|'
+            lines.append(music + barline)
             if any(syllable != '*' for syllable in syllables):
                 lines.append('w: '+' '.join(syllables))
             elif syllables and lyrics[track]:
