@@ -27,6 +27,10 @@
 !/docs/SOUNDBANKS.md
 !/docs/PROGRESSIONS.md
 !/docs/THIRD_PARTY.md
+!/docs/screenshots/
+/docs/screenshots/*
+!/docs/screenshots/arrangement-0.68.1.png
+!/docs/screenshots/score-0.68.1.png
 /assets/*
 !/assets/lingfeng.ico
 !/assets/check.svg

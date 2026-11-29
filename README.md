@@ -4,19 +4,31 @@
 
 Lingfeng is a Windows app for pop songwriting and numbered notation (jianpu). Write vocal and instrumental melodies, arrange chords and drums, add lyrics, and export a score or tracks for further production in a DAW.
 
-**当前源码 / Current source `0.68.1`** · **GitHub 便携版 / Published portable build `0.60.10`**
+## Windows 免安装版 / Windows portable
 
-[下载便携版 / Download portable build](https://github.com/li-Ko-Ko/Lingfeng/releases/tag/v0.60.10) · [操作帮助 / User guide](docs/HELP.md) · [问题反馈 / Issues](https://github.com/li-Ko-Ko/Lingfeng/issues)
+[**下载伶风 0.68.1 · Windows x64 ZIP / Download portable ZIP**](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.68.1/Lingfeng-0.68.1-Windows-x64.zip) · [SHA-256](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.68.1/Lingfeng-0.68.1-Windows-x64.zip.sha256) · [发行说明 / Release notes](https://github.com/li-Ko-Ko/Lingfeng/releases/tag/v0.68.1)
 
-便携版完整解压后运行 `Lingfeng.exe`，并将 `_internal/` 和 `synths/` 保留在同一目录。使用下方源码构建步骤可体验 0.68.1。
+将 ZIP 完整解压，打开 `Lingfeng` 文件夹，双击 `Lingfeng.exe` 即可开始创作。程序自带六组音源，无需安装 Python。移动程序时请移动整个文件夹。
 
-Extract the portable build and run `Lingfeng.exe` with `_internal/` and `synths/` beside it. Follow the source build steps below to use 0.68.1.
+Extract the entire ZIP, open the `Lingfeng` folder and run `Lingfeng.exe`. The app includes six sound packs and runs without a Python installation. To move it, copy the whole folder.
+
+## 界面预览 / Screenshots
+
+**编曲 / Arrangement** — 在钢琴卷帘编辑旋律，对照下方的和弦与节奏。Edit the melody in the piano roll with the chords and rhythm in view.
+
+![伶风 0.68.1 编曲工作区 / Lingfeng arrangement workspace](docs/screenshots/arrangement-0.68.1.png)
+
+**简谱 / Numbered notation** — 同一首内置演示《山色与回声》的立体简谱，显示音级、和弦与歌词。The same built-in demo in spatial jianpu, with scale degrees, chords and lyrics.
+
+![伶风 0.68.1 简谱工作区 / Lingfeng numbered notation workspace](docs/screenshots/score-0.68.1.png)
 
 ## 开始创作 / Getting started
 
 从 0.68.1 起，直接启动伶风会打开一个空白工程。要继续编辑已有作品，可在启动时指定工程文件，或在程序中打开。要跟随示例练习，选择「帮助 → 载入演示练习」。
 
 Starting with 0.68.1, launching Lingfeng opens a blank project. To resume a saved project, pass its path at startup or open it in the app. To explore the demo, choose **Help → Load demo**.
+
+[操作帮助 / User guide](docs/HELP.md) · [问题反馈 / Report an issue](https://github.com/li-Ko-Ko/Lingfeng/issues)
 
 ### 文件拖放 / Drag and drop (0.68.0+)
 

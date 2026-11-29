@@ -6,6 +6,19 @@ Versions with generated release archives only; local work is recorded in `CHANGE
 
 ## 0.6 系列 / 0.6 family
 
+### 0.68.1 — 空白工程与文件拖放 / Blank projects and drag and drop
+
+2026-11-29
+
+- 直接启动会打开空白工程。要试用内置示例，选择「帮助 → 载入演示练习」。打开已有工程会保留原有内容。
+- 从资源管理器拖入工程文件即可打开，拖入 MIDI、ABC 或 MusicXML 可选择导入音轨和起始小节。也可拖入本地音源 ZIP 并确认安装。
+- 和弦识别涵盖 Tsumugi-Chords 的 62 种和弦性质，调式显示支持九种调式。钢琴卷帘默认使用关系大调标示音级。
+- Windows x64 免安装版随附六组音源。完整解压 ZIP 后运行 `Lingfeng.exe`，将 `_internal/` 和 `synths/` 保留在同一目录。
+
+Launching Lingfeng opens a blank project. Open an existing score to resume work, or choose **Help → Load demo** to explore the included exercise. Drop a project onto the window to open it, or drop MIDI, ABC or MusicXML to select tracks and an insertion point. Drop a local sound pack ZIP to install it after confirmation.
+
+Chord recognition covers 62 Tsumugi-Chords qualities. The rolls support nine modes and display scale degrees relative to the major key by default. The Windows x64 portable build includes six sound packs. Extract the full ZIP and run `Lingfeng.exe` alongside the `_internal/` and `synths/` folders.
+
 ### 0.60.10 — 小节选区与数字和弦 / Measure selection and chord shortcuts
 
 日期 / Date: 2026-11-10。
