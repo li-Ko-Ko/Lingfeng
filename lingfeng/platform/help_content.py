@@ -186,15 +186,26 @@ _TOPIC_CONTENT = [
   '<p>Browse the categories by task or search in either language, for example “triplet”, “chord inversion”, or “YuE2”.</p>'),
  ('开始与工程',
   'Getting started',
+  '直接启动伶风会打开空白工程，与“文件 → 新建”相同。要练习编辑，可在“帮助 → 载入演示练习”中打开示例。'
   '新建默认 4/4、C3 Ionian。工程后缀 <b>.lfs</b> 是 Lingfeng Lead Sheet 的缩写，保存全部音乐与谱面排版。“编辑 → '
   '作品信息”确认标题后，当前谱面标题立即更新；撤销与重做同样更新标题，无需重新进入制谱。打开与保存会记住上次工程目录；新建与新增小节按小节填充 N.C.（无和弦）区间。保存、撤销与重做分别使用 '
-  'Ctrl+S、Ctrl+Z、Ctrl+Y（或 Ctrl+Shift+Z）。这些快捷键在独立卷帘中同样可用。撤销或重做会激活操作所属的编辑器；布局改变后使用其当前位置，不中断播放。',
+  'Ctrl+S、Ctrl+Z、Ctrl+Y（或 Ctrl+Shift+Z）。这些快捷键在独立卷帘中同样可用。撤销或重做会激活操作所属的编辑器；布局改变后使用其当前位置，不中断播放。'
+  '<h3>从文件资源管理器拖入文件</h3><p>每次拖一个文件到主窗口或浮动编辑窗口。</p>'
+  '<ul><li><b>工程（.lfs、.leadsheet）</b>　打开该工程。当前作品有修改时，可先保存。</li>'
+  '<li><b>ABC（.abc）、MIDI（.mid、.midi）、MusicXML（.musicxml、.xml、.mxl）</b>　在导入设置中选择音轨和插入小节，确认后将所选内容插入当前工程。</li>'
+  '<li><b>本地音源包（.zip）</b>　确认添加后开始安装音源。</li></ul>',
+  'Starting Lingfeng without a project opens a blank song, just like File → New. Use Help → Load demo to explore the example. '
   'New projects use 4/4 and C3 Ionian. <b>.lfs</b> stands for Lingfeng Lead Sheet and stores music and page layout. '
   'Confirm a title in Edit → Project information to update the displayed score title immediately. Undo and redo update '
   'it too, without re-entering Score mode. Open and Save remember the last project folder. New projects and added bars '
   'contain one N.C. (no chord) region per bar. Use Ctrl+S to save, Ctrl+Z to undo and Ctrl+Y (or Ctrl+Shift+Z) to '
   'redo, including in floating rolls. Undo and redo activate the editor where the operation took place, using its '
-  'current location after layout changes, without interrupting playback.'),
+  'current location after layout changes, without interrupting playback.'
+  '<h3>Drag files from File Explorer</h3><p>Drop one file at a time onto the main window or a floating editor.</p>'
+  '<ul><li><b>Project (.lfs, .leadsheet)</b> — Open the project. If you have unsaved edits, you can save them first.</li>'
+  '<li><b>ABC (.abc), MIDI (.mid, .midi), MusicXML (.musicxml, .xml, .mxl)</b> — In the import dialog, choose the tracks '
+  'and the bar where you want to insert them into the current project.</li>'
+  '<li><b>Local sound pack (.zip)</b> — Confirm to install the sound pack.</li></ul>'),
  ('升级与偏好保留',
   'Upgrades and personal settings',
   '<h3>1. 更新程序</h3><p>完整解压新版本到新文件夹，退出旧程序后运行新版 Lingfeng.exe。保留 _internal 和 synths 文件夹。程序不要求把旧发行包的配置复制到新目录。</p><h3>2. '

@@ -1873,5 +1873,7 @@
   "设置所选小节调号": "Set key signature for selected bars",
   "已将调号应用到所选小节": "Applied key signature to selected bars",
   "已将拍号应用到所选小节": "Applied time signature to selected bars",
-  "应用到第 {0} 小节。": "Applies to bars {0}."
+  "应用到第 {0} 小节。": "Applies to bars {0}.",
+  "添加音源包": "Add sound pack",
+  "将「{0}」安装为伶风音源包？": "Install “{0}” as a Lingfeng sound pack?"
 }

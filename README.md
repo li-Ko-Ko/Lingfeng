@@ -4,13 +4,25 @@
 
 Lingfeng is a Windows app for pop songwriting and numbered notation (jianpu). Write vocal and instrumental melodies, arrange chords and drums, add lyrics, and export a score or tracks for further production in a DAW.
 
-**当前源码 / Current source `0.67.0`** · **GitHub 便携版 / Published portable build `0.60.10`**
+**当前源码 / Current source `0.68.1`** · **GitHub 便携版 / Published portable build `0.60.10`**
 
 [下载便携版 / Download portable build](https://github.com/li-Ko-Ko/Lingfeng/releases/tag/v0.60.10) · [操作帮助 / User guide](docs/HELP.md) · [问题反馈 / Issues](https://github.com/li-Ko-Ko/Lingfeng/issues)
 
-便携版完整解压后运行 `Lingfeng.exe`。同级的 `_internal/` 和 `synths/` 是程序运行资源。使用下方源码构建步骤可体验 0.67.0。
+便携版完整解压后运行 `Lingfeng.exe`，并将 `_internal/` 和 `synths/` 保留在同一目录。使用下方源码构建步骤可体验 0.68.1。
 
-Extract the portable build and run `Lingfeng.exe` with `_internal/` and `synths/` beside it. Follow the source build steps below to use 0.67.0.
+Extract the portable build and run `Lingfeng.exe` with `_internal/` and `synths/` beside it. Follow the source build steps below to use 0.68.1.
+
+## 开始创作 / Getting started
+
+从 0.68.1 起，直接启动伶风会打开一个空白工程。要继续编辑已有作品，可在启动时指定工程文件，或在程序中打开。要跟随示例练习，选择「帮助 → 载入演示练习」。
+
+Starting with 0.68.1, launching Lingfeng opens a blank project. To resume a saved project, pass its path at startup or open it in the app. To explore the demo, choose **Help → Load demo**.
+
+### 文件拖放 / Drag and drop (0.68.0+)
+
+从文件资源管理器拖一个文件到主窗口或浮动编辑窗口。`.lfs` 和 `.leadsheet` 会打开工程。拖入 ABC、MIDI 或 MusicXML 会打开导入设置，可选择音轨和插入小节。拖入本地音源 ZIP 包，确认后即可添加音源。
+
+Drag one file from File Explorer onto the main window or a floating editor. A `.lfs` or `.leadsheet` file opens the project. Drop an ABC, MIDI or MusicXML file to choose the tracks and the bar where you want to insert them. Drop a local sound pack ZIP and confirm to install it.
 
 ## 0.67.0 功能亮点 / 0.67.0 highlights
 
@@ -37,7 +49,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-若要重建带音源的独立版，先下载并准备 Greg Sullivan 电钢琴，再执行构建。程序位于 `dist/0.67.0/Lingfeng/`。 / To rebuild the standalone app with its bundled sounds, prepare the Greg Sullivan electric pianos first, then run the build. The output is `dist/0.67.0/Lingfeng/`.
+若要重建带音源的独立版，先下载并准备 Greg Sullivan 电钢琴，再执行构建。程序位于 `dist/0.68.1/Lingfeng/`。 / To rebuild the standalone app with its bundled sounds, prepare the Greg Sullivan electric pianos first, then run the build. The output is `dist/0.68.1/Lingfeng/`.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/build_piano_packs.py --pack electric --download

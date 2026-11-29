@@ -1,5 +1,5 @@
 """Context-aware pitch movement and one default chord lane per window."""
-import os,copy,sys,unittest
+import os,copy,sys,tempfile,unittest
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from unittest.mock import patch
 from PySide6.QtWidgets import QApplication,QMenu,QLineEdit
@@ -79,6 +79,8 @@ class MusicTests(unittest.TestCase):
 
 class WorkspaceTests(unittest.TestCase):
     def setUp(self):
+        folder=tempfile.TemporaryDirectory();self.addCleanup(folder.cleanup)
+        env=patch.dict(os.environ,LINGFENG_USER_DATA=folder.name);env.start();self.addCleanup(env.stop)
         self.errors=[];self.hook=patch.object(sys,'excepthook',lambda typ,value,tb:self.errors.append(str(value)));self.hook.start()
         self.warning=patch('lingfeng.ui.main_window.QMessageBox.warning',side_effect=AssertionError('Unexpected warning'));self.warning.start()
         p=Project();p.notes=[Note(960,480,60)];p.chords=[Chord(0,3840,48,'',4),Chord(3840,3840,55)]

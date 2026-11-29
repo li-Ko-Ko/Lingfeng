@@ -10,9 +10,10 @@ from PySide6.QtCore import QPoint,Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from lingfeng.music.model import DrumBlock, Project
+from lingfeng.music.model import Chord, DrumBlock, Project
 from lingfeng.platform.i18n import set_language,tr
 from lingfeng.ui.main_window import MainWindow
+from tests.menu_helpers import find_action
 
 APP=QApplication.instance() or QApplication([])
 
@@ -22,7 +23,7 @@ class DrumLaneVisibilityTests(unittest.TestCase):
         temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
         self.folder=Path(temp.name)
         env=patch.dict(os.environ,LINGFENG_USER_DATA=temp.name);env.start();self.addCleanup(env.stop)
-        self.w=MainWindow(Project(drum_blocks=[DrumBlock(0,3840,'rock')]))
+        self.w=MainWindow(Project(chords=[Chord(0,3840)],drum_blocks=[DrumBlock(0,3840,'rock')]))
         self.w.resize(1200,840);self.w.show();self.w.timer.stop();self.w.autosave.stop();APP.processEvents()
         self.addCleanup(set_language,self.w.language)
         self.addCleanup(self.close,self.w)
@@ -33,7 +34,7 @@ class DrumLaneVisibilityTests(unittest.TestCase):
     def test_view_combinations_disjoint_rows_focus_and_language_persistence(self):
         w=self.w;acts=w.visibility_actions;lane=w.chord_lane
         self.assertTrue(acts['chords'].isChecked());self.assertFalse(acts['drums'].isChecked())
-        menu=w.visibility_button.menu()
+        menu=find_action(w.visibility_button.menu(),tr('轨道与导航')).menu()
         self.assertIn(acts['chords'],menu.actions());self.assertIn(acts['drums'],menu.actions())
         menu.popup(w.mapToGlobal(QPoint(30,30)))
         QTest.mouseClick(menu,Qt.MouseButton.LeftButton,pos=menu.actionGeometry(acts['drums']).center())

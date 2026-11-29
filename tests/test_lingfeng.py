@@ -145,11 +145,13 @@ class ScoreSelectionTests(unittest.TestCase):
         self.assertFalse(hasattr(menu,'compression_menu'));self.assertIsNotNone(compression_candidate(self.p,list(range(8)),'repeat'));self.canvas.set_selection_unit('beat')
         self.click(0);self.assertEqual(len(self.canvas.selected_beats),1);a,b=next(iter(self.canvas.selected_beats));self.assertEqual(b-a,PPQ)
     def test_draw_single_delete_and_structure_frame_resize(self):
-        r=PianoRoll(self.p,role='harmony');r.resize(1000,650);r.set_panel('chords',False);r.show();QTest.qWait(30);r.center_pitch(60)
+        r=PianoRoll(self.p,role='harmony');self.addCleanup(r.close)
+        r.resize(1000,650);r.zoom=80;r.set_panel('chords',True);r.show();QTest.qWait(30);r.center_pitch(60)
+        self.assertTrue(r.lane.isVisible())
         self.assertFalse(r.panels['velocity']);self.assertEqual(len(r.lane.boxes),3)
         moved=[];r.chordStructureChanged.connect(moved.append);rect,c=r.lane.boxes[0]
-        a=QPoint(round(rect.right()-2),round(rect.center().y()));b=QPoint(round(r.x_at(4800)),a.y())
-        QTest.mousePress(r.lane,Qt.MouseButton.LeftButton,pos=a);QTest.qWait(310);QTest.mouseMove(r.lane,b);QTest.mouseRelease(r.lane,Qt.MouseButton.LeftButton,pos=b)
-        self.assertEqual(moved[0].end,4800);r.close()
+        a=QPoint(round(rect.right()-2),round(rect.center().y()));b=QPoint(round(r.lane.x_at(4800)),a.y())
+        QTest.mousePress(r.lane,Qt.MouseButton.LeftButton,pos=a);QTest.qWait(r.lane.hold_timer.interval()+50);QTest.mouseMove(r.lane,b);QTest.mouseRelease(r.lane,Qt.MouseButton.LeftButton,pos=b)
+        self.assertEqual([chord.end for chord in moved],[4800])
 
 if __name__=='__main__':unittest.main()

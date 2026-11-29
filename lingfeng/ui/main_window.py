@@ -20,6 +20,7 @@ from lingfeng.audio.transport import Transport
 from lingfeng.engraving.notation import ScoreLayout
 from lingfeng.audio.midi import export_daw_bundle
 from lingfeng.ui.fonts import ensure_fonts
+from lingfeng.ui.file_drop import FILE_TYPES, FileDropFilter
 
 from lingfeng.music.note_operations import NoteClipboard, shift_in_scale, join_notes, split_notes
 from lingfeng.ui.flow_layout import FlowLayout
@@ -53,9 +54,20 @@ from lingfeng.ui.history import HistoryMixin, HistoryState
 class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
     thumbnailPiecesChanged=Signal()
     def __init__(self,project=None):
+        from lingfeng.platform.preferences import load_preferences
         from lingfeng.ui.windowing import set_app_identity
         set_app_identity()
-        super().__init__();ensure_fonts();self.project=project or demo_project();self.path=None
+        super().__init__()
+        ensure_fonts()
+        preferences = load_preferences(user_data_dir())
+        self._preferences = preferences
+        self.language = preferences.get('language', 'zh')
+        set_language(self.language)
+        self.project = project if project is not None else self.blank_project()
+        self.path = None
+        self.setAcceptDrops(True)
+        self.file_drop_filter = FileDropFilter(self)
+        QApplication.instance().installEventFilter(self.file_drop_filter)
         if not self.project.chords:self.project.fill_chord_gaps()
         self.dirty=False;self.undo_history=[];self.redo_history=[];self.clipboard=None;self.note_clipboard=None;self.chord_clipboard=None;self.clipboard_kind=None
         self.playhead=0;self.play_anchor=0;self.transport_active=False;self.workspace='compose';self.loading=False;self.loop_range=None
@@ -66,8 +78,6 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.transport.router_opener=self.load_audio_router
         self.setWindowFlags(Qt.WindowType.Window|Qt.WindowType.FramelessWindowHint|Qt.WindowType.WindowMinMaxButtonsHint);self.setWindowTitle(BRAND);self.resize(1420,900);self.setMinimumSize(620,560)
         self.setWindowIcon(QIcon(str(resource_root()/'assets'/'lingfeng.ico')))
-        from lingfeng.platform.preferences import load_preferences
-        preferences=load_preferences(user_data_dir());self._preferences=preferences
         stored_lanes=preferences.get('roll_lane_visibility',{})
         self.roll_lane_visibility={}
         for surface in ('melody','harmony','melody_0','melody_1'):
@@ -94,7 +104,6 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.progression_presets=load_library(preferences.get('progression_presets',[]),preferences.get('progression_catalog_version',0))
         from lingfeng.ui.theme import set_accidental_preference
         set_accidental_preference(preferences.get('accidental_preference','sharp'))
-        self.language=preferences.get('language','zh');set_language(self.language)
         set_roll_palettes(preferences.get('colors',{}))
         set_roll_coloring(preferences.get('roll_coloring',{}))
         set_note_degrees(preferences.get('show_note_degrees',True))
@@ -1651,10 +1660,40 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if self.workspace=='score':
             height=self.dock_height.currentData();self.score_splitter.setSizes([max(150,self.score_splitter.height()-height),height])
 
-    def import_abc(self):
+    def handle_file_drop(self, path):
+        handlers = {
+            'project': self.open, 'abc': self.import_abc, 'midi': self.import_midi,
+            'musicxml': self.import_musicxml, 'sound_pack': self.import_sound_pack,
+        }
+        handler = handlers.get(FILE_TYPES.get(path.suffix.lower()))
+        if handler is not None:
+            handler(path=path)
+
+    def import_sound_pack(self, *, path):
+        from lingfeng.audio import soundbanks
+        from lingfeng.ui.sound_library import SoundLibraryDialog
+
+        if QMessageBox.question(self, tr('添加音源包'), tr('将「{0}」安装为伶风音源包？', path.name),
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes:
+            return
+
+        def refresh_sounds(_path):
+            try:
+                soundbanks.rescan()
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, tr('音源扫描失败'), str(exc))
+
+        dialog = SoundLibraryDialog(self)
+        dialog.installed.connect(refresh_sounds)
+        dialog.start_install(path)
+        dialog.exec()
+
+    def import_abc(self, *, path=None):
         from lingfeng.music.abc_import import read_abc, project_from_abc
         from lingfeng.ui.abc_import_dialog import AbcImportDialog
-        path,_=QFileDialog.getOpenFileName(self,tr('导入 ABC'),self.last_project_dir,tr('ABC 文件 (*.abc)'))
+        if path is None:
+            path,_=QFileDialog.getOpenFileName(self,tr('导入 ABC'),self.last_project_dir,tr('ABC 文件 (*.abc)'))
         if not path:return
         try:
             data=read_abc(path)
@@ -1664,10 +1703,11 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         except (OSError,ValueError) as exc:QMessageBox.warning(self,tr('导入 ABC'),tr(str(exc)));return
         self.insert_import(project,dialog.bar.value()-1,dialog.tempo.isChecked(),tr('已插入 ABC'))
 
-    def import_midi(self):
+    def import_midi(self, *, path=None):
         from lingfeng.audio.midi_import import read_midi, project_from_midi
         from lingfeng.ui.import_dialog import MidiImportDialog
-        path,_=QFileDialog.getOpenFileName(self,tr('导入 MIDI'),self.last_project_dir,tr('MIDI 文件 (*.mid *.midi)'))
+        if path is None:
+            path,_=QFileDialog.getOpenFileName(self,tr('导入 MIDI'),self.last_project_dir,tr('MIDI 文件 (*.mid *.midi)'))
         if not path:return
         try:
             data=read_midi(path)
@@ -1684,11 +1724,12 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
     def default_import_bar(self):
         return len(self.project.measures) if self.playhead>=self.project.end else self.project.measure_at(self.playhead)
 
-    def import_musicxml(self):
+    def import_musicxml(self, *, path=None):
         from lingfeng.music.musicxml_import import read_musicxml, project_from_musicxml
         from lingfeng.ui.musicxml_import_dialog import MusicXmlImportDialog
         title=tr('导入 MusicXML')
-        path,_=QFileDialog.getOpenFileName(self,title,self.last_project_dir,tr('MusicXML 文件 (*.musicxml *.xml *.mxl)'))
+        if path is None:
+            path,_=QFileDialog.getOpenFileName(self,title,self.last_project_dir,tr('MusicXML 文件 (*.musicxml *.xml *.mxl)'))
         if not path:return
         try:
             data=read_musicxml(path)
@@ -1920,15 +1961,20 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             self.prepare_recommended_score_font()
             self.score_view.canvas.rebuild(self.project)
 
+    @staticmethod
+    def blank_project():
+        return Project(title=tr('未命名作品'))
+
     def new(self):
-        if self.maybe_save():self.replace_project(Project(title=tr('未命名作品')))
+        if self.maybe_save():self.replace_project(self.blank_project())
 
     def load_demo(self):
         if self.maybe_save():self.replace_project(demo_project())
 
-    def open(self):
+    def open(self, *, path=None):
         if not self.maybe_save():return
-        path,_=QFileDialog.getOpenFileName(self,tr('打开项目'),str(self.path.parent if self.path else Path(self.last_project_dir)),tr('伶风工程 (*.lfs *.leadsheet)'))
+        if path is None:
+            path,_=QFileDialog.getOpenFileName(self,tr('打开项目'),str(self.path.parent if self.path else Path(self.last_project_dir)),tr('伶风工程 (*.lfs *.leadsheet)'))
         if path:
             try:self.replace_project(Project.load(path),path);self.last_project_dir=str(Path(path).parent);self.save_preferences()
             except Exception as exc:QMessageBox.warning(self,tr('无法打开'),tr(str(exc)))

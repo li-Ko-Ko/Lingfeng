@@ -121,6 +121,6 @@ class WorkspaceTests(unittest.TestCase):
         find=lambda label:next((x,y) for text,x,y in painter.texts if text==label)
         self.assertEqual(find('1')[1],find('intro')[1]);self.assertGreater(find('intro')[0],find('1')[0])
         self.assertEqual(find('4/4')[0],find('1')[0]);self.assertEqual(find('4/4')[1],find('1=C3 · Ionian')[1]);self.assertGreater(find('4/4')[1],find('1')[1])
-        self.assertAlmostEqual(find('1=C3 · Ionian')[0]-find('4/4')[0],find('1=G#2 · F3 Aeolian')[0]-find('3/4')[0])
+        self.assertAlmostEqual(find('1=C3 · Ionian')[0]-find('4/4')[0],find('1=G#3 · F3 Aeolian')[0]-find('3/4')[0])
 
 if __name__=='__main__':unittest.main()

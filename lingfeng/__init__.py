@@ -1,2 +1,2 @@
 """Lingfeng — For Pop Music: songwriting and numbered notation."""
-__version__ = '0.67.0'
+__version__ = '0.68.1'

@@ -142,8 +142,10 @@ class ChordSettingsDialogTests(unittest.TestCase):
         self.assertEqual(quality_formula('dim7'), '1 b3 b5 bb7')
         self.assertEqual(quality_formula('maj9'), '1 3 5 7 9')
         self.assertEqual(quality_formula('add2'), '1 2 3 5')
+        self.assertEqual(quality_formula('7b9b13'), '1 3 5 b7 b9 11 b13')
         for row, code in enumerate(QUALITIES):
-            self.assertEqual(self.dialog.preview.item(row, 0).text(), 'C' + code)
+            suffix = '7(b9,11,b13)' if code == '7b9b13' else code
+            self.assertEqual(self.dialog.preview.item(row, 0).text(), 'C' + suffix)
             self.assertEqual(self.dialog.preview.item(row, 2).text(), quality_formula(code))
         self.dialog.preview_root.setCurrentIndex(self.dialog.preview_root.findData(7))
         self.assertTrue(all(self.dialog.preview.item(row, 0).text().startswith('G')

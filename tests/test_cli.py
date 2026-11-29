@@ -66,5 +66,76 @@ class CliTests(unittest.TestCase):
             self.assertIn('callback failure', (Path(directory) / 'callback-errors.log').read_text('utf-8'))
 
 
+class StartupTests(unittest.TestCase):
+    def setUp(self):
+        from PySide6.QtWidgets import QApplication
+        from lingfeng.platform import i18n
+        from lingfeng.platform.preferences import save_preferences
+
+        self.app = QApplication.instance() or QApplication([])
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, LINGFENG_USER_DATA=str(self.folder)))
+        self.addCleanup(i18n.set_language, i18n.LANGUAGE)
+        save_preferences(self.folder, {'language': 'en', 'repeat_project': False})
+
+    def launch(self, *args):
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from lingfeng.ui.main_window import MainWindow
+
+        existing = set(self.app.topLevelWidgets())
+        windows = []
+
+        def capture_window():
+            windows.extend(w for w in self.app.topLevelWidgets()
+                           if isinstance(w, MainWindow) and w not in existing and w.isVisible())
+            return 0
+
+        with patch.object(QApplication, 'exec', side_effect=capture_window), patch.object(QMessageBox, 'critical') as error:
+            self.assertEqual(main(list(args)), 0, error.call_args)
+        self.assertEqual(len(windows), 1)
+        window = windows[0]
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window.close)
+        return window
+
+    def test_default_launch_matches_file_new_and_demo_is_available_from_help(self):
+        from tests.menu_helpers import find_action
+
+        window = self.launch()
+        self.assertEqual(window.language, 'en')
+        self.assertFalse(window.repeat_project_action.isChecked())
+
+        def blank_state():
+            self.assertIsNone(window.path)
+            self.assertFalse(window.dirty)
+            project = window.project
+            self.assertEqual(project.title, 'Untitled')
+            self.assertEqual([project.notes, project.instrument_notes, project.harmony_notes(), project.drum_blocks], [[], [], [], []])
+            data = project.to_dict()
+            for chord in data['chords']:
+                del chord['id']  # Silent N.C. regions receive a fresh identity for each project.
+            return data
+
+        initial = blank_state()
+        menu_actions = {action.text(): action for action in window.title_bar.menu.actions()}
+        find_action(menu_actions['Help'].menu(), 'Load demo').trigger()
+        self.assertTrue(window.project.notes)
+        self.assertTrue(window.project.harmony_notes())
+        find_action(menu_actions['File'].menu(), 'New').trigger()
+        self.assertEqual(blank_state(), initial)
+
+    def test_launching_saved_project_preserves_music_and_path(self):
+        from lingfeng.music.model import Note, Project
+
+        path = self.folder / 'saved song.lfs'
+        project = Project(title='Saved song', notes=[Note(480, 240, 67)])
+        project.save(path)
+        window = self.launch(str(path))
+        self.assertEqual(window.path, path)
+        self.assertFalse(window.dirty)
+        self.assertEqual(window.project.title, project.title)
+        self.assertEqual(window.project.notes, project.notes)
+
+
 if __name__ == '__main__':
     unittest.main()

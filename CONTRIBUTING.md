@@ -91,12 +91,12 @@ Keep changes focused on one problem. The model owns musical time and performed e
 .\.venv\Scripts\python.exe scripts/audit_text.py
 ```
 
-可先只运行相关模块，例如 0.57.1 的拖屏、缓存与撤销历史：
+检查启动与文件拖放行为时，可运行对应的回归模块。
 
-For a focused check, pass module names, for example panning, caches and undo history in 0.57.1:
+To check startup and file drops, run their regression modules.
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/run_regression.py test_v571_panning test_v571_caches test_v571_history
+.\.venv\Scripts\python.exe scripts/run_regression.py test_cli test_file_drop
 ```
 
 统一回归为每个 `tests/test_*.py` 模块创建独立进程，默认使用无屏幕 Qt 平台，并将 `LINGFENG_USER_DATA`、`LINGFENG_SYNTH_CACHE`、临时目录隔离到仓库 `tmp/`。结果写入 `output/`。完整套件包含 Windows 设备、原生合成与音频检查；无声、数值稳定或停音测试不能替代所有设备上的主观听感验收。修改后先运行相关模块，再进行发行需要的完整回归。

@@ -12,6 +12,7 @@ class FloatingPane(QFrame):
     topLevelChanged=Signal(bool)
     def __init__(self,title,owner,key):
         super().__init__(owner);self.owner=owner;self.key=key;self.floating=False;self.floating_visible=False;self.body=None
+        self.setAcceptDrops(True)
         self.setWindowTitle(title);self.setObjectName('editorCard');self.box=QVBoxLayout(self);self.box.setContentsMargins(0,0,0,0);self.box.setSpacing(0)
         self.setWindowIcon(owner.windowIcon());self.title_bar=PaneTitleBar(self,title);self.box.addWidget(self.title_bar);self.title_bar.hide()
         # Floating panes are peer native windows, while Python keeps the shared
