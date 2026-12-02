@@ -14,7 +14,6 @@ from lingfeng.music.note_operations import repartition_chord
 from lingfeng.audio.transport import Transport
 from lingfeng.engraving.notation import ScoreLayout
 from lingfeng.ui.keybindings import normalized
-from tests.music_reference import bar_events
 
 APP=QApplication.instance() or QApplication([])
 sig=lambda ns:sorted((n.start,n.duration,n.pitch,n.velocity) for n in ns)
@@ -37,12 +36,15 @@ class MusicTests(unittest.TestCase):
         # An exact legacy pattern recognizes again without changing a single event.
         c=Chord(0,3840,pattern='up');p.chords=[c];change_chords(p,{c.id},'custom:1');before=sig(c.render_notes())
         change_chords(p,{c.id},'custom:0');self.assertEqual(analyze(c,p).pattern,'up');self.assertEqual(sig(c.render_notes()),before)
-        move_chords(p,{c.id},240);c=p.chords[0];self.assertEqual(sig(c.render_notes()),bar_events(c,p,c.start,c.end))
-    def test_fixed_transposition_locks_actual_notes_but_root_command_does_not(self):
+        move_chords(p,{c.id},240);c=p.chords[0];self.assertEqual(sig(c.render_notes()),[(a+240,d,k,v) for a,d,k,v in before])
+    def test_fixed_transposition_saves_performed_notes_without_tracking_a_pattern(self):
         for delta in (-12,-1,1,12):
             p=Project();c=Chord(0,3840,pattern='up');p.chords=[c];before=sig(c.render_notes())
-            change_chords(p,{c.id},f'transpose:{delta}');self.assertTrue(c.custom_rhythm)
-            self.assertEqual(sig(c.render_notes()),[(a,d,k+delta,v) for a,d,k,v in before]);self.assertIsNone(analyze(c,p))
+            change_chords(p,{c.id},f'transpose:{delta}')
+            self.assertEqual(sig(c.render_notes()),[(a,d,k+delta,v) for a,d,k,v in before])
+            saved=p.to_dict()
+            self.assertTrue({'pattern','bar_aligned','custom_rhythm'}.isdisjoint(saved['chords'][0]))
+            self.assertEqual(sig(Project.from_dict(saved).chords[0].render_notes()),sig(c.render_notes()))
         p.chords=[Chord(0,3840)];change_chords(p,{p.chords[0].id},'root_step:1');self.assertFalse(p.chords[0].custom_rhythm)
     def test_lock_survives_split_merge_clipboard_and_pattern_application_unlocks(self):
         p=Project();c=Chord(0,3840,pattern='up');p.chords=[c];change_chords(p,{c.id},'custom:1')
@@ -85,8 +87,8 @@ class InterfaceTests(unittest.TestCase):
         self.assertFalse(h.selected_chords);self.assertFalse(h.selected_chord)
     def test_chord_menu_keeps_common_commands_with_contextual_single_chord_names(self):
         w=self.w;lane=w.chord_lane;r=lane.editor
-        # The same four pitches can be named C6 or Am7/C.
-        w.project.chords[0]=Chord(0,3840,48,'6',notes=[Note(0,3840,pitch) for pitch in (48,52,55,57)])
+        # A C bass under these four pitch classes supports both C6 and Am7/C.
+        w.project.chords[0]=Chord(0,3840,48,'6',notes=[Note(0,3840,pitch) for pitch in (36,48,52,55,57)])
         w.refresh();a,b=w.project.chords
         point=QPoint(round(lane.x_at(960)),25);single=lane.context_menu(point);self.assertEqual(r.selected_chords,{a.id})
         self.assertEqual(lane.highlight_ids,{a.id});lane.hover_event('');self.assertIn(a.id,w.roll.chord_highlights)
@@ -97,7 +99,7 @@ class InterfaceTests(unittest.TestCase):
         lane.selection_event({a.id,b.id});multi=lane.context_menu(point)
         self.assertEqual(common,labels(multi));self.assertFalse(find(multi,'编辑和弦…').isEnabled());self.assertFalse(multi.root_menu.isEnabled())
         self.assertTrue(find(multi,'合并相邻和弦').isEnabled());self.assertTrue(find(multi,'试听和弦').isEnabled())
-        multi.custom_rhythm_action.trigger();self.assertTrue(all(c.custom_rhythm for c in w.project.chords if c.notes!=[]))
+        multi.recognition_action.trigger();self.assertTrue(all(c.recognition_disabled for c in w.project.chords if c.notes!=[]))
         w.project.chords=[c for c in w.project.chords if c.notes!=[]];w.refresh();lane.selection_event(set());blank=lane.context_menu(QPoint(round(lane.x_at(9000)),25))
         expected=[label.replace('在此和弦开头覆盖粘贴','在此粘贴和弦') for label in common]
         self.assertEqual(expected,labels(blank));self.assertFalse(find(blank,'复制所选和弦').isEnabled())

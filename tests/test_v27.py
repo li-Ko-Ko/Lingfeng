@@ -30,7 +30,7 @@ class MeterTests(unittest.TestCase):
         result=resize_chord(c,0,p.end,project=p);self.assertEqual((result.start,result.end),(3840,6720))
         for target in (0,6720,8000):self.assertIsNone(moved_chord(p,c,target))
         self.assertEqual(moved_chord(p,c,3839).start,3840)
-        result=moved_chord(p,c,5760);self.assertEqual((result.start,result.end),(5760,6720));self.assertEqual(analyze(result,p).pattern,'up')
+        result=moved_chord(p,c,5760);self.assertEqual((result.start,result.end),(5760,6720));self.assertEqual(events(result.render_notes()),[(5760,432,36,72),(6240,432,48,72)])
         p.chords=[c];move_chords(p,{c.id},-960);self.assertEqual((p.chords[0].start,p.chords[0].end),(3840,4800));p.chords=[c]
         repartition_chord(p,c.id,0,p.end);self.assertEqual((p.chords[0].start,p.chords[0].end),(3840,6720));p.validate()
 
@@ -143,7 +143,10 @@ class InterfaceTests(unittest.TestCase):
         APP.sendEvent(lane,event);self.assertIn('和弦音',lane.toolTip())
         menu=lane.context_menu(point);items={a.text():a for a in menu.pattern_menu.actions()}
         self.assertFalse(items['Bass + chord'].isEnabled());self.assertTrue(items['Ascending arpeggio'].isEnabled())
-        dialog=ChordDialog(c,self.w.project);self.assertFalse(dialog.pattern.model().item(dialog.pattern.findData('bass_chord')).isEnabled());dialog.deleteLater()
+        dialog=ChordDialog(c,self.w.project)
+        self.assertGreaterEqual(dialog.bass_rhythm.findData('strong'),0)
+        self.assertGreaterEqual(dialog.chord_rhythm.findData('offbeat'),0)
+        dialog.deleteLater()
 
     def test_all_title_buttons_use_same_painter_and_restore_state(self):
         w=self.w;w.harmony_window.setFloating(True);APP.processEvents()

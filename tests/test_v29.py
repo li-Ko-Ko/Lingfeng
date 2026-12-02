@@ -36,10 +36,10 @@ class ModelTests(unittest.TestCase):
         p.change_meter(0,3,4,True);self.assertEqual(clip.meters,((4,4),));self.assertTrue(clip.can_paste(p,0))
         self.assertTrue(clip.can_paste(p,p.starts[2]));clip.paste(p,p.starts[2]);p.validate()
 
-    def test_left_and_right_crops_use_full_bar_phase_for_known_patterns(self):
+    def test_left_and_right_crops_keep_translated_arpeggio_attacks(self):
         p=mixed();p.put_chord(Chord(3840,1920,pattern='up'));c=p.chords[0]
-        left=moved_chord(p,c,3360);self.assertEqual((left.start,left.end),(3840,5280));self.assertEqual(analyze(left,p).pattern,'up')
-        right=moved_chord(p,c,6000);self.assertEqual((right.start,right.end),(6000,6720));self.assertEqual(analyze(right,p).pattern,'up')
+        left=moved_chord(p,c,3360);self.assertEqual((left.start,left.end),(3840,5280));self.assertEqual([(n.start,n.pitch) for n in left.render_notes()],[(3840,48),(4320,52),(4800,55)])
+        right=moved_chord(p,c,6000);self.assertEqual((right.start,right.end),(6000,6720));self.assertEqual([(n.start,n.duration,n.pitch) for n in right.render_notes()],[(6000,432,36),(6480,240,48)])
         self.assertIsNone(moved_chord(p,c,1900));self.assertIsNone(moved_chord(p,c,6720))
 
     def test_custom_translation_then_crop_preserves_velocity_and_spelling(self):

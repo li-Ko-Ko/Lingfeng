@@ -625,7 +625,8 @@ class ChordLane(QWidget):
     def context_menu(self,pos,preserve=False):
         self.click_audition.cancel()
         from lingfeng.music.model import SHARP, QUALITIES
-        from lingfeng.music.chord_operations import can_merge_chords, can_move_diatonic, can_apply_pattern, quality_items
+        from lingfeng.music.chord_operations import (can_merge_chords, can_move_diatonic, can_apply_pattern,
+                                                    can_edit_chord_symbol, can_edit_chord_root, quality_items)
         e=self.editor;raw_tick=self.tick_at(pos.x());tick=max(0,min(e.project.end-1,e.snap_time(raw_tick)))
         clicked_chord=e.project.chord_at(raw_tick)
         chord=clicked_chord or e.project.chord_at(tick)
@@ -635,7 +636,10 @@ class ChordLane(QWidget):
         self.selection_event(ids)
         selected=sorted((c for c in e.project.chords if c.id in ids),key=lambda c:c.start)
         chord=chord or (selected[0] if selected else None)
-        single=len(selected)==1;known=single and selected[0].recognized and not selected[0].recognition_disabled
+        single=len(selected)==1
+        can_change_roots=bool(selected) and all(can_edit_chord_root(c,e.project) for c in selected)
+        known=single and can_edit_chord_symbol(selected[0],e.project)
+        editable_bass=single and can_change_roots
         menu=QMenu(self);menu.setToolTipsVisible(True)
         def action(label,callback,enabled=True,key=None):
             a=menu.addAction(tr(label),callback);a.setEnabled(enabled)
@@ -669,15 +673,15 @@ class ChordLane(QWidget):
             menu_shortcut(act,e,'left' if direction<0 else 'right')
         moves.addSeparator()
         for label,steps in [('根音升高半音（恢复原位）',1),('根音降低半音（恢复原位）',-1)]:
-            act=moves.addAction(tr(label),lambda checked=False,v=steps:e.chordCommand.emit(f'root_step:{v}',ids));act.setEnabled(bool(selected) and all(c.recognized and not c.recognition_disabled for c in selected))
+            act=moves.addAction(tr(label),lambda checked=False,v=steps:e.chordCommand.emit(f'root_step:{v}',ids));act.setEnabled(can_change_roots)
             menu_shortcut(act,e,'up' if steps>0 else 'down')
         moves.addSeparator()
         for label,steps in [('调内上移一级',1),('调内下移一级',-1)]:
-            act=moves.addAction(tr(label),lambda checked=False,v=steps:e.chordCommand.emit(f'diatonic:{v}',ids));act.setEnabled(can_move_diatonic(e.project,selected,steps));act.setToolTip(tr('调整和弦性质以保持调内，并恢复原位；节奏型和其它属性保留。'))
+            act=moves.addAction(tr(label),lambda checked=False,v=steps:e.chordCommand.emit(f'diatonic:{v}',ids));act.setEnabled(can_change_roots and can_move_diatonic(e.project,selected,steps));act.setToolTip(tr('调整和弦性质以保持调内，并恢复原位低音。保留实际音符的节奏。'))
             menu_shortcut(act,e,'scale_up' if steps>0 else 'scale_down')
         moves.addSeparator()
         for label,delta in [('升高半音',1),('降低半音',-1),('升高八度',12),('降低八度',-12)]:
-            act=moves.addAction(tr(label),lambda checked=False,d=delta:e.chordCommand.emit(f'transpose:{d}',ids));act.setEnabled(bool(selected));act.setToolTip(tr('保留实际音符并锁定为自定义节奏型。'))
+            act=moves.addAction(tr(label),lambda checked=False,d=delta:e.chordCommand.emit(f'transpose:{d}',ids));act.setEnabled(bool(selected));act.setToolTip(tr('移调实际 MIDI 音符，保留起止位置和力度。'))
         moves.setEnabled(bool(selected))
         menu.addSeparator()
         action('编辑和弦…',lambda:e.chordRequested.emit(chord.id,tick),single,key='edit_chord')
@@ -686,7 +690,7 @@ class ChordLane(QWidget):
         menu.recognition_action=disabled;disabled.setCheckable(True)
         disabled.setChecked(bool(selected) and all(c.recognition_disabled for c in selected))
         disabled.triggered.connect(lambda checked:e.chordCommand.emit('recognition:'+str(int(checked)),ids))
-        disabled.setToolTip(tr('禁用和弦及节奏型识别，保留实际 MIDI。取消后移除手工标记并重新识别。'))
+        disabled.setToolTip(tr('暂停和弦识别并保留实际 MIDI。取消后移除手工标记，重新识别和弦。'))
         sources=menu.addMenu(tr('和弦识别来源'));menu.recognition_source_menu=sources
         sources.setEnabled(bool(selected));sources.setToolTipsVisible(True)
         group=QActionGroup(sources)
@@ -715,25 +719,27 @@ class ChordLane(QWidget):
         velocity=menu.addMenu(tr('修改力度'));menu.velocity_menu=velocity;velocity.setEnabled(bool(selected))
         velocities={n.velocity for c in selected for n in c.render_notes()}|{c.velocity for c in selected}
         populate_velocity_menu(velocity,'harmony',lambda value:e.chordCommand.emit('velocity:'+str(value),ids),default_first=False,current=velocities)
-        roots=menu.addMenu(tr('和弦根音'));menu.root_menu=roots;roots.setEnabled(known)
+        roots=menu.addMenu(tr('和弦根音'));menu.root_menu=roots;roots.setEnabled(editable_bass)
         context=display_context(e.project.context_at(chord.start if chord else tick));tonic=context.tonic
         for label,pc in theme.pitch_class_choices(tonic,context.mode):
-            a=roots.addAction(label,lambda checked=False,v=pc:e.chordCommand.emit('root:'+str(v),ids));a.setData(pc);a.setCheckable(True);a.setChecked(bool(single and chord and chord.root%12==pc))
+            a=roots.addAction(label,lambda checked=False,v=pc:e.chordCommand.emit('root:'+str(v),ids));a.setData(pc);a.setEnabled(editable_bass);a.setCheckable(True);a.setChecked(bool(single and chord and chord.root%12==pc))
         quick=menu.addMenu(tr('和弦性质'));menu.quality_menu=quick;quick.setEnabled(known)
+        if known and not editable_bass:
+            quick.addSection(tr('更改性质将按当前根音重新生成标准原位和弦，替换块内 MIDI。'))
         from lingfeng.platform.chord_preferences import quick_qualities
         labels=dict(quality_items())
         for quality in quick_qualities():
             label=labels[quality]
-            a=quick.addAction(label,lambda checked=False,q=quality:e.chordCommand.emit('quality:'+q,ids));a.setData(quality);a.setCheckable(True);a.setChecked(bool(single and chord and chord.quality==quality))
+            a=quick.addAction(label,lambda checked=False,q=quality:e.chordCommand.emit('quality:'+q,ids));a.setData(quality);a.setEnabled(known);a.setCheckable(True);a.setChecked(bool(single and chord and chord.quality==quality))
         if quick.actions():quick.addSeparator()
-        quick.addAction(tr('从完整和弦列表选择…'),lambda:e.chordCommand.emit('quality_picker',ids))
-        bass=menu.addMenu(tr('替换低音'));menu.bass_menu=bass;bass.setEnabled(known)
+        quick.addAction(tr('从完整和弦列表选择…'),lambda:e.chordCommand.emit('quality_picker',ids)).setEnabled(known)
+        bass=menu.addMenu(tr('替换低音'));menu.bass_menu=bass;bass.setEnabled(editable_bass)
         for label,pc in theme.pitch_class_choices(tonic,context.mode):
-            a=bass.addAction(label,lambda checked=False,v=pc:e.chordCommand.emit('bass:'+str(v),ids));a.setData(pc)
-        inversion=menu.addMenu(tr('和弦转位'));menu.inversion_menu=inversion;inversion.setEnabled(known)
+            a=bass.addAction(label,lambda checked=False,v=pc:e.chordCommand.emit('bass:'+str(v),ids));a.setData(pc);a.setEnabled(editable_bass)
+        inversion=menu.addMenu(tr('和弦转位'));menu.inversion_menu=inversion;inversion.setEnabled(editable_bass)
         tones=QUALITIES[chord.quality if chord else '']
         for index,title in enumerate(('原位','第一转位','第二转位','第三转位','第四转位')):
-            available=known and index<len(tones)
+            available=editable_bass and index<len(tones)
             label=tr(title)+(' · '+SHARP[(chord.root+tones[index])%12] if available else '')
             a=inversion.addAction(label,lambda checked=False,i=index:e.chordCommand.emit('inversion:'+str(i),ids));a.setEnabled(available)
         patterns=menu.addMenu(tr('节奏型'));menu.pattern_menu=patterns;patterns.setEnabled(bool(selected));patterns.setToolTipsVisible(True)

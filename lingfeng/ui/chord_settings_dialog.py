@@ -151,7 +151,7 @@ class ChordQualityReference(QWidget):
 
 
 class ChordQualityPickerDialog(QDialog):
-    def __init__(self, root, quality, parent=None):
+    def __init__(self, root, quality, parent=None, *, rebuilds_block=False):
         super().__init__(parent)
         self.setWindowTitle(tr('从完整和弦列表选择…'))
         self.resize(740, 560)
@@ -164,6 +164,10 @@ class ChordQualityPickerDialog(QDialog):
         font.setBold(True)
         self.warning.setFont(font)
         box.addWidget(self.warning)
+        if rebuilds_block:
+            notice = QLabel(tr('更改性质将按当前根音重新生成标准原位和弦，替换块内 MIDI。'))
+            notice.setWordWrap(True)
+            box.addWidget(notice)
         reference = ChordQualityReference(dict(quality_items()), root)
         self.preview, self.search = reference.preview, reference.search
         box.addWidget(reference, 1)

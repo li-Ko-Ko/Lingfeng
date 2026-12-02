@@ -963,8 +963,11 @@ class WorkspaceMixin:
             from lingfeng.ui.chord_settings_dialog import ChordQualityPickerDialog
             if len(payload)!=1:return
             chord=next((c for c in self.project.chords if c.id in payload),None)
-            if chord is None or not chord.recognized or chord.recognition_disabled:return
-            parent=source.window();dialog=ChordQualityPickerDialog(chord.root,chord.quality,parent)
+            from lingfeng.music.chord_operations import chord_edit_state
+            if chord is None:return
+            symbol, bass_voicing=chord_edit_state(chord,self.project)
+            if symbol is None:return
+            parent=source.window();dialog=ChordQualityPickerDialog(symbol.root,symbol.quality,parent,rebuilds_block=not bass_voicing)
             code=dialog.value() if dialog.exec()==QDialog.DialogCode.Accepted else None
             dialog.deleteLater()
             self.restore_dialog_origin(parent,source)

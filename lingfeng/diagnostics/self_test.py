@@ -335,7 +335,7 @@ def self_test(folder):
     change_chords(probe,{c.id},'custom:1');assert c.custom_rhythm and analyze_rhythm(c,probe) is None
     probe.save(folder/'custom-rhythm.lfs');probe=Project.load(folder/'custom-rhythm.lfs');c=probe.chords[0]
     assert c.custom_rhythm;change_chords(probe,{c.id},'custom:0');assert analyze_rhythm(c,probe).pattern=='up'
-    change_chords(probe,{c.id},'transpose:12');assert c.custom_rhythm
+    change_chords(probe,{c.id},'transpose:12');assert c.notes and not c.custom_rhythm
     change_chords(probe,{c.id},'pattern:quarters');assert not c.custom_rhythm and analyze_rhythm(c,probe).pattern=='quarters'
     probe.notes=[Note(0,480,60)];probe.chords.append(Chord(3840,3840));window.replace_project(probe)
     r=window.roll;r.selected_ids={probe.notes[0].id};r.refresh();lane=window.chord_lane

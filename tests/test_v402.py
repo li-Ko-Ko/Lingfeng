@@ -12,7 +12,6 @@ from lingfeng.music.model import Project, Chord, Note, Context, Measure, PPQ, QU
 from lingfeng.music.chord_operations import chord_details, change_chords, quality_items, set_quality_order
 from lingfeng.music.progressions import resolve, capture, apply
 from lingfeng.music.recognition import recognize
-from lingfeng.music.rhythm import analyze
 from lingfeng.ui.dialogs import ChordDialog, NoteDialog
 from lingfeng.platform.i18n import set_language
 APP=QApplication.instance() or QApplication([])
@@ -44,12 +43,15 @@ class QualityTests(unittest.TestCase):
     def test_all_patterns_regenerate_and_keep_altered_fifth(self):
         from lingfeng.music.model import Measure, Context
         from lingfeng.music.texture_catalog import preview_meter
+        from tests.music_reference import bar_events
         for pattern in PATTERNS:
             p=Project(measures=[Measure(*preview_meter(pattern))]);p.contexts=[Context(0,p.end)]
-            c=Chord(0,p.end,48,'7b5',pattern=pattern);p.put_chord(c);c=p.chords[0]
+            template=Chord(0,p.end,48,'7b5',pattern=pattern)
+            p.put_chord(template);c=p.chords[0]
             expected={0,4,10} if pattern=='alberti' else {0,4,6,10}
             self.assertEqual({n.pitch%12 for n in c.render_notes()},expected,pattern)
-            self.assertEqual(analyze(c,p).pattern,pattern)
+            played=sorted((n.start,n.duration,n.pitch,n.velocity) for n in c.render_notes())
+            self.assertEqual(played,bar_events(template,p,0,p.end),pattern)
             if pattern.startswith('alternating_'):
                 self.assertEqual([n.pitch for n in c.render_notes() if n.pitch<48],[36,42,36,42])
     def test_quality_menu_dialog_order_and_file_roundtrip(self):

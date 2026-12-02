@@ -106,7 +106,8 @@ class DialogTests(unittest.TestCase):
         finally:d.close();d.deleteLater()
 
     def test_defaults_do_not_copy_target_time_id_or_notes(self):
-        p=Project();musical=dict(root=7,quality='mM7',bass=11,pattern='up',gate=65,velocity=81,octave=1)
+        p=Project();musical=dict(root=7,quality='mM7',bass=11,bass_rhythm='sustain',chord_rhythm='eighths',
+                                 bass_start=36,chord_start=60,gate=65,velocity=81)
         for c in (Chord(3840,2*PPQ,notes=[Note(0,480,60)],recognized=False,custom_rhythm=True),
                   Chord(p.end-17,17,notes=[],recognized=False)):
             before=copy.deepcopy(c)
@@ -114,18 +115,19 @@ class DialogTests(unittest.TestCase):
             try:
                 self.assertEqual(d.options(),musical);self.assertTrue(d.regenerate.isChecked())
                 result=d.value();self.assertEqual((result.id,result.start,result.duration),(c.id,c.start,c.duration))
-                self.assertIsNone(result.notes);self.assertEqual(c,before)
+                self.assertTrue(result.notes);self.assertTrue(all(0<=n.start<n.end<=result.duration for n in result.notes))
+                self.assertEqual(c,before)
                 d.regenerate.setChecked(False)
                 self.assertEqual(d.value(),before)
             finally:d.close();d.deleteLater()
 
-    def test_known_chord_uses_its_symbol_but_unknown_performance_opens_as_block(self):
+    def test_known_chord_uses_its_symbol_and_remembered_generation_controls(self):
         p=Project();c=Chord(0,PPQ,55,'m',bass=10,pattern='eighths',gate=.61,velocity=88,octave=1,
                            notes=[Note(120,250,46),Note(180,370,55),Note(270,100,62)])
         d=ChordDialog(c,p,defaults=dict(root=0,quality='7',bass=4,pattern='quarters',gate=25,velocity=31,octave=-1))
         try:
-            self.assertIsNone(d.recognized_rhythm)
-            self.assertEqual(d.options(),dict(root=7,quality='m',bass=10,pattern='block',gate=61,velocity=88,octave=1))
+            self.assertEqual(d.options(),dict(root=7,quality='m',bass=10,bass_rhythm='sustain',
+                                              chord_rhythm='sustain',bass_start=36,chord_start=60,gate=25,velocity=88))
             self.assertEqual(d.value().pattern,'block')
             d.regenerate.setChecked(False)
             self.assertEqual(d.value().notes,c.notes)
@@ -137,19 +139,20 @@ class DialogTests(unittest.TestCase):
         p.chords=[c];p.instrument_notes=[Note(0,PPQ,46)];p.rescan_instrument_recognition()
         d=ChordDialog(c,p)
         try:
-            self.assertEqual((d.root.currentData(),d.quality.currentData(),d.bass.currentData()),(0,'7',10))
+            self.assertEqual((d.root.currentData(),d.quality.currentData(),d.bass.currentData()),(0,'',10))
             d.regenerate.setChecked(False)
             self.assertEqual(d.value().notes,c.notes)
             self.assertEqual((d.value().root,d.value().quality,d.value().bass),(c.root,c.quality,c.bass))
+            self.assertFalse(d.bass.isEnabled())
             d.bass.setCurrentIndex(d.bass.findData(2))
-            self.assertEqual([n.pitch for n in d.value().notes],[62,64,67])
+            self.assertEqual(d.value().notes,c.notes)
             self.assertEqual(d.value().quality,c.quality)
         finally:d.close();d.deleteLater()
 
     def test_unsupported_remembered_pattern_falls_back(self):
         p=Project();p.change_meter(0,3,4)
         d=ChordDialog(Chord(0,PPQ,notes=[],recognized=False),p,defaults=dict(pattern='bass_chord',regenerate=True))
-        try:self.assertEqual(d.pattern.currentData(),'block')
+        try:self.assertEqual((d.bass_rhythm.currentData(),d.chord_rhythm.currentData()),('sustain','sustain'))
         finally:d.close();d.deleteLater()
 
     def test_invalid_preferences_are_ignored(self):
@@ -172,12 +175,14 @@ class ApplicationTests(unittest.TestCase):
             self.w.edit_chord(c.id,c.start)
 
     def test_last_creation_survives_recognized_edits_cancel_and_restart(self):
-        opts=dict(root=7,quality='mM7',bass=11,pattern='quarters',gate=70,velocity=82,octave=1)
+        opts=dict(root=7,quality='mM7',bass=11,bass_rhythm='strong',chord_rhythm='offbeat',
+                  bass_start=33,chord_start=57,gate=70,velocity=82)
         def accept(d):
             self.assertEqual(d.velocity.value(),72)
-            for name in ('root','quality','bass','pattern'):
+            for name in ('root','quality','bass','bass_rhythm','chord_rhythm'):
                 combo=getattr(d,name);combo.setCurrentIndex(combo.findData(opts[name]))
-            for name in ('gate','velocity','octave'):getattr(d,name).setValue(opts[name])
+            d.bass_register.setCurrentText('A1');d.chord_register.setCurrentText('A3')
+            for name in ('gate','velocity'):getattr(d,name).setValue(opts[name])
             return QDialog.DialogCode.Accepted
         self.edit(0,accept);self.assertEqual(self.w.chord_edit_options,opts)
         def update_known(d):

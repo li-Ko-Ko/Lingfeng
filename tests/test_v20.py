@@ -10,6 +10,7 @@ from lingfeng.music.model import Project, Chord, Note, MODES, QUALITIES, PATTERN
 from lingfeng.music.recognition import recognize, chord_inversion
 from lingfeng.music.chord_operations import diatonic_chord, can_move_diatonic, change_chords
 from lingfeng.ui.keybindings import normalized, load_bindings
+from lingfeng.platform.chord_preferences import chord_scan_ranges
 from tests.menu_helpers import find_action
 
 APP=QApplication.instance() or QApplication([])
@@ -26,13 +27,14 @@ class MusicTests(unittest.TestCase):
 
     def test_I_to_ii_resets_bass_and_preserves_other_custom_attributes(self):
         p=Project();c=Chord(480,3840,48,'',4,pattern='quarters',gate=.72,velocity=77,octave=1,flat=True,
-            notes=[Note(t,d,k,v,flat=True) for t,d,k,v in [(0,240,52,70),(240,480,60,83),(0,960,67,90),(960,480,72,66),(1200,720,64,101)]])
+            notes=[Note(t,d,k,v,flat=True) for t,d,k,v in [(0,240,40,70),(240,480,60,83),(0,960,67,90),(960,480,72,66),(1200,720,64,101)]])
         before=copy.deepcopy(c);moved=diatonic_chord(c,p.context_at(0),1)
-        self.assertEqual((moved.root%12,moved.quality,moved.bass,chord_inversion(moved)),(2,'m',None,0))
+        self.assertEqual((moved.root%12,moved.quality,moved.bass),(2,'m',None))
+        self.assertEqual(chord_inversion(moved),0)
         for key in ('id','start','duration','pattern','gate','velocity','octave','flat'):self.assertEqual(getattr(moved,key),getattr(c,key))
         self.assertEqual([(n.id,n.start,n.duration,n.velocity,n.flat) for n in moved.notes],[(n.id,n.start,n.duration,n.velocity,n.flat) for n in c.notes])
-        self.assertEqual([n.pitch for n in moved.notes],[50,62,69,74,65]);self.assertEqual(c,before)
-        returned=diatonic_chord(moved,p.context_at(0),-1);self.assertEqual(returned.name,'C');self.assertEqual([n.pitch for n in returned.notes],[48,60,67,72,64])
+        self.assertEqual([n.pitch for n in moved.notes],[38,62,69,74,65]);self.assertEqual(c,before)
+        returned=diatonic_chord(moved,p.context_at(0),-1);self.assertEqual(returned.name,'C');self.assertEqual([n.pitch for n in returned.notes],[36,60,67,72,64])
 
     def test_all_modes_diatonic_triads_and_sevenths_restore_root_bass(self):
         for mode,scale in MODES.items():
@@ -46,7 +48,10 @@ class MusicTests(unittest.TestCase):
                         for delta in (-1,1):
                             with self.subTest(mode=mode,degree=degree,count=count,inversion=inversion,delta=delta):
                                 moved=diatonic_chord(c,p.context_at(0),delta)
-                                self.assertEqual(chord_inversion(moved),0)
+                                lowest=min(n.pitch for n in moved.render_notes())
+                                self.assertEqual(lowest%12,moved.root%12)
+                                bass_low,bass_high,_,_=chord_scan_ranges()
+                                self.assertEqual(chord_inversion(moved),0 if bass_low<=lowest<=bass_high else None)
                                 self.assertEqual(moved.root%12,scale[(degree+delta)%7])
                                 self.assertTrue(all((n.pitch-48)%12 in scale for n in moved.render_notes()))
 
@@ -54,6 +59,13 @@ class MusicTests(unittest.TestCase):
         p=Project()
         for pattern in PATTERNS:
             c=Chord(0,7680,48,'',4,pattern=pattern,gate=.77)
+            # Alberti omits E from the upper voice. The alternating textures
+            # sound E and G in the bass, so its pitch class is ambiguous.
+            if pattern=='alberti' or pattern in ('alternating_quarters','alternating_eighths','alternating_offbeat'):
+                before=copy.deepcopy(c)
+                with self.assertRaises(ValueError):diatonic_chord(c,p.context_at(0),1)
+                self.assertEqual(c,before)
+                continue
             moved=diatonic_chord(c,p.context_at(0),1)
             self.assertEqual([(n.start,n.duration,n.velocity) for n in moved.render_notes()],[(n.start,n.duration,n.velocity) for n in c.render_notes()])
             self.assertEqual(moved.pattern,pattern)
@@ -69,13 +81,14 @@ class MusicTests(unittest.TestCase):
         p.validate();p.chords=[Chord(0,3840,notes=[Note(0,3840,k) for k in (100,103,108)])]
         self.assertFalse(can_move_diatonic(p,p.chords,1))
 
-    def test_short_generated_arpeggio_and_silent_offbeat_restore_root_bass(self):
+    def test_incomplete_arpeggio_and_silent_offbeat_reject_diatonic_replacement(self):
         p=Project()
         for pattern in ('up','down','offbeat'):
             c=Chord(0,240,48,'',4,pattern=pattern)
-            moved=diatonic_chord(c,p.context_at(0),1)
-            self.assertIsNone(moved.notes);self.assertEqual(moved.name,'Dm');self.assertIsNone(moved.bass)
-            returned=diatonic_chord(moved,p.context_at(0),-1);self.assertEqual(returned.name,'C');self.assertEqual(returned.pattern,c.pattern)
+            before=copy.deepcopy(c)
+            self.assertFalse(can_move_diatonic(p,[c],1))
+            with self.assertRaises(ValueError):diatonic_chord(c,p.context_at(0),1)
+            self.assertEqual(c,before)
 
 class WorkspaceTests(unittest.TestCase):
     def setUp(self):

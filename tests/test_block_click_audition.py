@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
 
 from lingfeng.music.model import Chord, DrumBlock, Project
@@ -31,6 +31,11 @@ class BlockClickAuditionTests(unittest.TestCase):
 
     def close(self):
         self.w.dirty=False;self.w.close();self.w.deleteLater();APP.processEvents()
+
+    def wait_for_audition(self,spy):
+        # A slow repaint can consume an entire qWait before Qt dispatches the timer.
+        self.assertTrue(spy.count() or spy.wait(3000),'block click audition timer did not fire')
+        self.assertEqual(spy.count(),1)
 
     def test_edge_drag_right_click_and_double_click_remain_silent_in_both_lanes(self):
         w=self.w
@@ -68,10 +73,16 @@ class BlockClickAuditionTests(unittest.TestCase):
             blocks=w.project.drum_blocks[:2] if drums else w.project.chords[:2]
             centers=[(lane.rect_for(b) if drums else lane.card_rect(b)).center().toPoint() for b in blocks]
             with self.subTest(drums=drums),patch.object(w.transport,'audition_drum_blocks' if drums else 'begin_audition') as sound:
-                QTest.mouseClick(lane,LEFT,pos=centers[0]);QTest.qWait(120)
-                QTest.mouseClick(lane,LEFT,Qt.KeyboardModifier.ShiftModifier,centers[1]);QTest.qWait(120)
+                timer=lane.click_audition.timer
+                first=QSignalSpy(timer.timeout)
+                QTest.mouseClick(lane,LEFT,pos=centers[0])
+                self.wait_for_audition(first)
+                added=QSignalSpy(timer.timeout)
+                QTest.mouseClick(lane,LEFT,Qt.KeyboardModifier.ShiftModifier,centers[1])
+                self.wait_for_audition(added)
                 self.assertEqual(sound.call_count,2)
                 QTest.mouseClick(lane,LEFT,Qt.KeyboardModifier.ControlModifier,centers[1]);QTest.qWait(120)
+                self.assertFalse(timer.isActive())
                 self.assertEqual(sound.call_count,2)
 
     def test_first_sound_load_can_process_mouse_events_without_dragging(self):
@@ -93,8 +104,10 @@ class BlockClickAuditionTests(unittest.TestCase):
                 QTest.mouseMove(lane,dest);APP.processEvents()
                 QTest.mouseRelease(lane,LEFT,pos=dest);APP.processEvents()
             with self.subTest(drums=drums),patch.object(w.transport,'audition_drum_blocks' if drums else 'begin_audition',side_effect=load_sound) as play:
+                fired=QSignalSpy(lane.click_audition.timer.timeout)
                 QTest.mousePress(lane,LEFT,pos=body)
                 play.assert_not_called()
-                QTest.mouseRelease(lane,LEFT,pos=body);QTest.qWait(130)
+                QTest.mouseRelease(lane,LEFT,pos=body)
+                self.wait_for_audition(fired)
                 play.assert_called_once()
                 self.assertIsNone(lane.drag);self.assertEqual(w.project.to_dict(),before);self.assertFalse(w.undo_history)

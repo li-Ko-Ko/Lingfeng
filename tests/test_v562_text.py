@@ -9,6 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6.QtWidgets import QApplication,QLabel
 from lingfeng.audio.midi import export_midi
+from lingfeng.music.chord_library import built_in_rhythms
 from lingfeng.music.model import Chord,Note,PATTERNS,Project
 from lingfeng.platform import i18n
 from lingfeng.platform.help_content import TOPICS,HELP_CATEGORIES
@@ -30,10 +31,10 @@ class TerminologyTests(unittest.TestCase):
     def test_alternating_labels_have_exact_requested_spelling_and_keep_codes(self):
         self.assertEqual([PATTERNS[code] for code in ALTERNATING],
                          ['Alternating bass · Quarter blocks','Alternating bass · Eighth blocks','Alternating bass · Offbeat blocks'])
-        p=Project();c=Chord(0,3840);dialog=ChordDialog(c,p)
-        try:
-            for code in ALTERNATING:self.assertEqual(dialog.pattern.itemText(dialog.pattern.findData(code)),PATTERNS[code])
-        finally:dialog.deleteLater()
+        library = {preset.pattern: preset for preset in built_in_rhythms()}
+        for code in ALTERNATING:
+            self.assertEqual(library[code].name, PATTERNS[code])
+            self.assertEqual(library[code].id, 'native:'+code)
 
     def test_display_rename_does_not_change_generated_midi_or_project_codes(self):
         for code in ALTERNATING:
@@ -70,12 +71,12 @@ class TerminologyTests(unittest.TestCase):
         finally:dialog.deleteLater()
 
     def test_current_help_uses_current_menu_terms_and_exports_exactly(self):
-        title='右键菜单、选择与节奏型识别';topics={topic[0]:topic for topic in TOPICS}
+        title='右键菜单、选择与和弦识别';topics={topic[0]:topic for topic in TOPICS}
         self.assertIn(title,topics);self.assertTrue(any(title in group[2] for group in HELP_CATEGORIES))
         combined='\n'.join(str(topic) for topic in TOPICS)
         for old in ('根五交替','低五交替','“禁用识别”','“标记和弦”','试听实际和弦','在和弦钢琴卷帘中编辑'):
             self.assertNotIn(old,combined)
-        for current in ('底五交替','禁用和弦识别','禁用节奏型识别','设置和弦标记'):
+        for current in ('和弦识别音域','禁用和弦识别','低音区','设置和弦标记'):
             self.assertIn(current,combined)
         with tempfile.TemporaryDirectory(dir=ROOT/'tmp') as folder:
             generated=export(Path(folder)/'HELP.md')

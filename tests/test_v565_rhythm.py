@@ -56,8 +56,9 @@ class SustainedBassBeatTests(unittest.TestCase):
                     self.assertTrue(supports(PATTERN, p, 0))
                     p.put_chord(c); c = p.chords[0]
                     self.assertEqual(events(c), expected(p, 0, p.end, c.pitches, 83))
-                    self.assertEqual(analyze(c, p).pattern, PATTERN)
-                    self.assertEqual(analyze_performed(c, p).pattern, PATTERN)
+                    inferred = 'block' if numerator == 1 else PATTERN
+                    self.assertEqual(analyze(c, p).pattern, inferred)
+                    self.assertEqual(analyze_performed(c, p).pattern, inferred)
                     p.validate()
 
     def test_full_sustains_ignore_gate_as_the_sustain_pattern_does(self):
@@ -121,8 +122,8 @@ class SustainedBassBeatTests(unittest.TestCase):
             self.assertEqual(analyze(c, p).pattern, PATTERN)
             self.assertEqual(events(c), expected(p, c.start, c.end, c.pitches, c.velocity))
         moved = moved_chord(p, c, 1620)
-        self.assertEqual(events(moved), expected(p, moved.start, moved.end, moved.pitches, moved.velocity))
-        apply(p, c.id, 'Vmaj7/7', keep_rhythm=True)
+        self.assertEqual(events(moved), [(t+1620,d,pitch,v) for t,d,pitch,v in events(c)])
+        apply(p, c.id, 'Vmaj7/7', pattern=PATTERN)
         c = p.chords[0]
         self.assertEqual(analyze(c, p).pattern, PATTERN)
         self.assertEqual(events(c), expected(p, c.start, c.end, c.pitches, c.velocity))

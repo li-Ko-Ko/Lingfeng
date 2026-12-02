@@ -70,10 +70,11 @@ class ModalTests(unittest.TestCase):
         legacy=dict(root=8,bass=11,quality='mM7',pattern='quarters',gate=65,velocity=83,octave=-1,regenerate=False)
         d=ChordDialog(c,p,defaults=legacy)
         try:
-            self.assertEqual(d.options(),dict(root=7,quality='m',bass=10,pattern='block',gate=90,velocity=72,octave=2))
+            self.assertEqual(d.options(),dict(root=7,quality='m',bass=10,bass_rhythm='sustain',chord_rhythm='sustain',
+                                              bass_start=36,chord_start=60,gate=65,velocity=72))
             self.assertEqual(d.velocity.value(),72)
             self.assertEqual((d.root.currentData(),d.bass.currentData()),(7,10))
-            self.assertEqual(d.octave.value(),2);self.assertTrue(d.regenerate.isChecked());self.assertEqual(d.value().bass,10)
+            self.assertEqual((d.bass_register.pitch(),d.chord_register.pitch()),(36,60));self.assertTrue(d.regenerate.isChecked());self.assertEqual(d.value().bass,10)
             self.assertEqual(d.bass.count(),12);self.assertEqual(d.bass.findData(None),-1)
             for root,bass in ((8,11),(5,8),(2,9)):
                 d.root.setCurrentIndex(d.root.findData(root));self.assertEqual(d.bass.currentData(),root)
@@ -98,14 +99,14 @@ class ModalTests(unittest.TestCase):
             with patch('lingfeng.ui.main_window.user_data_dir',return_value=path):
                 w=MainWindow(project());w.timer.stop();w.autosave.stop()
                 try:
-                    expected=dict(root=8,bass=11,quality='m7',pattern='up',gate=60,velocity=75,octave=2)
+                    expected=dict(root=8,bass=11,quality='m7',gate=60,velocity=75,bass_start=36,chord_start=60)
                     self.assertEqual(w.chord_edit_options,expected);w.save_preferences()
                     self.assertEqual(json.loads((path/'preferences.json').read_text('utf-8'))['chord_edit_options'],expected)
                 finally:w.dirty=False;w.close();w.deleteLater()
             APP.sendPostedEvents(None,QEvent.Type.DeferredDelete)
         self.assertEqual(chord_edit_defaults(None),{})
         self.assertEqual(chord_edit_defaults({'quality':'add9','pattern':'up','gate':60},legacy=True),
-                         {'quality':'add2','pattern':'up','gate':60})
+                         {'quality':'add2','gate':60,'bass_start':36,'chord_start':60})
     def test_context_menus_and_search_use_anchor_mode_and_global_preference(self):
         p=project(53,'Aeolian')
         with patch.object(MainWindow,'save_preferences'):

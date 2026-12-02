@@ -30,7 +30,8 @@ class PatternTests(unittest.TestCase):
             before=p.to_dict();self.assertFalse(can_apply_pattern(p,p.chords,code))
             with self.assertRaises(ValueError):change_chords(p,{c.id for c in p.chords},'pattern:'+code)
             self.assertEqual(before,p.to_dict())
-        p.chords[1].start=5760;self.assertFalse(can_apply_pattern(p,p.chords,'offbeat'))
+        p.chords[1].start=5760;self.assertTrue(can_apply_pattern(p,p.chords,'offbeat'))
+        self.assertFalse(can_apply_pattern(p,p.chords,'bass_chord'))
         p.chords[1].recognized=False;self.assertFalse(can_apply_pattern(p,p.chords,'block'))
 
 class InterfaceTests(unittest.TestCase):
@@ -117,7 +118,9 @@ class InterfaceTests(unittest.TestCase):
     def test_batch_pattern_menu_rebuilds_all_and_undo_restores(self):
         w=self.w;lane=w.chord_lane;ids={c.id for c in w.project.chords};lane.selection_event(ids);self.focus(lane);before=w.project.to_dict()
         menu=lane.context_menu(QPoint(80,25));a=next(a for a in menu.pattern_menu.actions() if a.text()=='Ascending arpeggio');self.assertTrue(a.isEnabled());a.trigger()
-        self.assertTrue(all(c.pattern=='up' and not c.recognized and analyze(c,w.project) is None for c in w.project.chords if c.id in ids));self.assertTrue(all(c.render_notes() for c in w.project.chords if c.id in ids));w.undo();self.assertEqual(w.project.to_dict(),before)
+        rendered=[[(n.start,n.duration,n.pitch) for n in c.render_notes()] for c in w.project.chords if c.id in ids]
+        self.assertEqual(rendered,[[(0,432,36)],[(1920,432,38),(2400,432,50)]])
+        w.undo();self.assertEqual(w.project.to_dict(),before)
         w.project.change_meter(0,3,4,True);w.project.chords.append(Chord(w.project.starts[1],960));w.refresh();lane.selection_event({c.id for c in w.project.chords})
         menu=lane.context_menu(QPoint(80,25));self.assertFalse(next(a for a in menu.pattern_menu.actions() if a.text()=='Ascending arpeggio').isEnabled())
 

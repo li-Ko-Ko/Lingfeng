@@ -24,6 +24,10 @@ PUBLIC_DOCS=(
     'docs/screenshots/arrangement-0.68.1.png','docs/screenshots/score-0.68.1.png',
     'docs/screenshots/arrangement-0.72.1.png','docs/screenshots/accompaniment-0.72.1.png',
     'docs/screenshots/score-0.72.1.png',
+    'docs/screenshots/arrangement-0.72.2.png','docs/screenshots/accompaniment-0.72.2.png',
+    'docs/screenshots/score-0.72.2.png','docs/screenshots/progressions-0.72.2.png',
+    'docs/screenshots/drum-patterns-0.72.2.png','docs/screenshots/beat-groups-0.72.2.png',
+    'docs/screenshots/short-bars-0.72.2.png','docs/screenshots/quality-only-0.72.2.png',
 )
 RETIRED_SCREENSHOTS=(
     'docs/screenshots/compose.png','docs/screenshots/chord-degree-shortcuts.png','docs/screenshots/spatial-score.png',

@@ -771,11 +771,13 @@ class Project:
             raise ValueError('目标拍号与来源和弦不匹配。')
         # Insert/paste/edit cannot create a region spanning different meters.
         boundary=region_at(self,chord.start)[1]
-        if chord.end>boundary:
-            clipped=rescan_chord(self,chord.clip(chord.start,boundary))
-            clipped.id=chord.id;chord=clipped
+        cropped = chord.end > boundary
         if chord.notes is None:
-            chord=regenerate(chord,chord.start,chord.end,self,explicit=True) or chord
+            chord=regenerate(chord,chord.start,min(chord.end,boundary),self,explicit=True) or chord
+        if cropped:
+            clipped=chord.clip(chord.start,boundary)
+            clipped.id=chord.id
+            chord=rescan_chord(self,clipped)
         pieces = []
         for old in self.chords:
             if old.id == chord.id:

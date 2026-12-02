@@ -92,7 +92,8 @@ class GlobalRhythmTests(unittest.TestCase):
         moved=moved_chord(p,c,120)
         p.put_chord(moved)
         self.assertEqual(events(p.chords[0]),[(t+120,d,pitch,v) for t,d,pitch,v in before])
-        self.assertEqual(p.chords[0].pattern,'quarters')
+        self.assertEqual(p.chords[0].pattern,'block')
+        self.assertIsNotNone(p.chords[0].notes)
         p.validate()
 
     def test_resize_preserves_notes_and_leaves_extended_space_silent(self):
@@ -192,7 +193,9 @@ class GlobalRhythmTests(unittest.TestCase):
         self.pause()
         c=Chord(120,3000,pattern='sustained_bass_beats',velocity=76)
         p.put_chord(c);c=p.chords[0]
-        self.assertTrue(c.bar_aligned)
+        self.assertFalse(c.bar_aligned)
+        self.assertEqual(c.pattern,'block')
+        self.assertIsNotNone(c.notes)
         expected=[]
         for origin in p.starts[:-1]:
             voices=[(origin,1440,c.pitches[0])]
@@ -207,11 +210,11 @@ class GlobalRhythmTests(unittest.TestCase):
         p,c=self.generated('up')
         self.pause()
         change_chords(p,{c.id},'pattern:quarters')
-        self.assertEqual(c.pattern,'quarters')
+        self.assertEqual(c.pattern,'block')
         self.assertEqual(sorted({n.start for n in c.notes}),[0,960,1920,2880])
         apply(p,c.id,'Vm7',keep_rhythm=True,pattern='eighths')
         c=p.chords[0]
-        self.assertEqual(c.pattern,'eighths')
+        self.assertEqual(c.pattern,'block')
         self.assertEqual(sorted({n.start for n in c.notes}),list(range(0,3840,480)))
         self.assertEqual(c.root%12,7)
         self.assertEqual(c.quality,'m7')

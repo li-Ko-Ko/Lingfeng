@@ -60,7 +60,7 @@ def block_notes(chord, project, *, bass_start=DEFAULT_BASS_START, chord_start=DE
     tones = sorted({chord_start + (chord.root + interval - chord_start) % 12
                     for interval in QUALITIES[chord.quality]})
     notes = []
-    end = min(chord.end, project.end)
+    end = min(chord.end, project.end) if project is not None else chord.end
     for rhythm, pitches in ((bass_rhythm, (bass,)), (chord_rhythm, tones)):
         for left, right in _pulses(chord.start, end, project, rhythm):
             release = right if rhythm == 'sustain' else left + max(1, round((right - left) * chord.gate))

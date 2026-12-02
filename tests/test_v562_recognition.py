@@ -90,7 +90,8 @@ class RecognitionActionTests(unittest.TestCase):
                 self.assertEqual(event_list(window.project),midi)
                 reopened=self.menu(lane,{cid})
                 self.assertFalse(reopened.recognition_action.isChecked())
-                self.assertTrue(reopened.custom_rhythm_action.isEnabled())
+                self.assertTrue(reopened.pattern_menu.isEnabled())
+                self.assertTrue(any(action.isEnabled() for action in reopened.pattern_menu.actions()))
 
     def test_repeated_clicks_toggle_plain_recognition_after_discarding_marker(self):
         project,cid=marked_project();window=self.window(project)
@@ -147,8 +148,8 @@ class RecognitionActionTests(unittest.TestCase):
         self.assertEqual(performed(chord),notes)
         menu=self.menu(restarted.chord_lane,{cid})
         self.assertFalse(menu.recognition_action.isChecked())
-        self.assertTrue(menu.custom_rhythm_action.isChecked())
-        self.assertTrue(menu.custom_rhythm_action.isEnabled())
+        self.assertTrue(menu.pattern_menu.isEnabled())
+        self.assertFalse(any(action.isChecked() for action in menu.pattern_menu.actions()))
 
     def test_marked_project_loaded_from_disk_can_resume_through_context_action(self):
         project,cid=marked_project();path=self.folder/'marked.lfs';project.save(path)

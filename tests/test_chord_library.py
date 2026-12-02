@@ -79,6 +79,8 @@ class ChordLibraryTests(unittest.TestCase):
         self.assertTrue(all(n.velocity==108 and n.duration==137 for n in notes if n.start==1563))
         self.assertEqual([n.pitch for n in source.notes],[48,64])
         self.assertEqual(len({n.id for n in notes}),len(notes))
+        saved=next(c for c in project.to_dict()['chords'] if c['id']==dest.id)
+        self.assertTrue({'pattern','bar_aligned','custom_rhythm'}.isdisjoint(saved))
         project.validate()
 
     def test_custom_libraries_roundtrip_import_and_removal_keep_the_performance(self):

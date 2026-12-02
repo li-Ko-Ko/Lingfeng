@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from lingfeng.audio.transport import Transport
 from lingfeng.music.chord_library import RhythmPreset, RhythmStroke
-from lingfeng.music.model import Chord, Project
+from lingfeng.music.model import Chord, DrumHit, DrumPattern, Project
 from lingfeng.ui.chord_library import ChordLibraryDialog
 from lingfeng.ui.drum_pattern_manager import DrumPatternManager
 from lingfeng.ui.main_window import MainWindow
@@ -43,7 +43,10 @@ class PatternPreviewTests(unittest.TestCase):
         p.set_markers([0],numerator=7,denominator=8,beat_groups=(3,2,2),allow_trim=True)
         self.w.refresh()
         drums=DrumPatternManager(self.w);self.addCleanup(drums.reject)
-        drums.refresh('rock')
+        preset = DrumPattern('Grouped seven',7,8,[DrumHit(0,36)])
+        p.drum_patterns.append(preset)
+        drums.refresh(preset.id)
+        self.assertEqual(drums.selected_pattern().id, preset.id)
         chords=ChordLibraryDialog(self.w,'rhythms');self.addCleanup(chords.reject)
         chords.refresh(selected_id='native:group_chords')
         for graph in (drums.note_preview,chords.note_preview):

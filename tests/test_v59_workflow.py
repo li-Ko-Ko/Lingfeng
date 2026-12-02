@@ -142,6 +142,9 @@ class MusicXmlFileWorkflowTests(unittest.TestCase):
 
     def test_file_export_dialog_writes_selected_bar_as_compressed_three_part_score(self):
         window = self.window
+        # An explicitly marked symbol can accompany a single sustained chord note.
+        from lingfeng.music.recognition import set_marker
+        set_marker(window.project.chords[0], 48, '')
         target = self.folder/'score.mxl'
         before = window.project.to_dict()
 

@@ -14,7 +14,7 @@ from lingfeng.ui.main_window import MainWindow
 from lingfeng.ui.keybindings import normalized, validate, KeyBindingsDialog
 from lingfeng.engraving.notation import ScoreLayout
 from tests.test_v14 import Synth
-from tests.music_reference import bar_events, project_for_pattern
+from tests.music_reference import project_for_pattern
 from tests.menu_helpers import find_action
 
 APP=QApplication.instance() or QApplication([])
@@ -35,14 +35,14 @@ class ChordOperationsTests(unittest.TestCase):
         repartition_chord(p,p.chords[0].id,0,4800)
         self.assertEqual(events(p.chords[0].render_notes()),own);self.assertEqual(events(p.chords[1].render_notes()),remaining);p.validate()
 
-    def test_generated_and_materialized_patterns_extend_identically(self):
+    def test_extending_generated_and_materialized_patterns_preserves_performed_events(self):
         for code in PATTERNS:
             for materialized in (False,True):
                 with self.subTest(pattern=code,materialized=materialized):
                     p=project_for_pattern(code);c=Chord(960,3840,pattern=code,gate=.73,velocity=81);p.chords=[c,Chord(4800,3840,55)]
                     if materialized:c.materialize()
                     template=pattern_template(c);self.assertIsNotNone(template);self.assertEqual(template.pattern,code)
-                    expected=bar_events(template,p,480,5760)
+                    expected=events(c.render_notes())
                     repartition_chord(p,c.id,480,5760)
                     self.assertEqual(events(p.chords[0].render_notes()),expected);self.assertEqual(p.chords[1].start,5760)
 
@@ -138,7 +138,8 @@ class InterfaceTests(unittest.TestCase):
         drag_end(w.chord_lane,PPQ)
         cropped=w.project.chords[0]
         self.assertEqual((cropped.id,cropped.end),(chord_id,PPQ))
-        performed=bar_events(template,w.project,0,PPQ)
+        performed=[(n.start,min(n.end,PPQ)-n.start,n.pitch,n.velocity)
+                   for n in template.render_notes() if n.start<PPQ]
         self.assertEqual(events(cropped.render_notes()),performed)
         self.assertFalse(cropped.recognized)
         self.assertIsNone(analyze(cropped,w.project))

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 
@@ -16,6 +16,12 @@ from lingfeng.platform.preferences import load_preferences, save_preferences
 from lingfeng.ui.chord_settings_dialog import ChordSettingsDialog, quality_formula
 
 APP = QApplication.instance() or QApplication([])
+
+
+def close_widget(widget):
+    widget.close()
+    widget.deleteLater()
+    APP.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -80,7 +86,7 @@ class CreationPreferencesTests(unittest.TestCase):
         for role, expected in (('melody', 49), ('harmony', 103)):
             with self.subTest(role=role):
                 roll = PianoRoll(Project(), role=role)
-                self.addCleanup(roll.close)
+                self.addCleanup(close_widget, roll)
                 roll.resize(1000, 640)
                 roll.show()
                 APP.processEvents()
@@ -104,7 +110,7 @@ class ChordSettingsDialogTests(unittest.TestCase):
         self.addCleanup(preferences.set_preferences, self.before)
         preferences.load_preferences({})
         self.dialog = ChordSettingsDialog()
-        self.addCleanup(self.dialog.close)
+        self.addCleanup(close_widget, self.dialog)
 
     def item_for(self, code):
         return next(self.dialog.list.item(row) for row in range(self.dialog.list.count())
@@ -180,7 +186,8 @@ class MainWindowCreationPreferencesTests(unittest.TestCase):
         window = MainWindow(Project())
         window.timer.stop()
         window.autosave.stop()
-        self.addCleanup(lambda: (setattr(window, 'dirty', False), window.close()))
+        self.addCleanup(close_widget, window)
+        self.addCleanup(setattr, window, 'dirty', False)
         return window
 
     def test_main_window_confirm_saves_selection_and_track_velocities_for_restart(self):
@@ -209,7 +216,7 @@ class MainWindowCreationPreferencesTests(unittest.TestCase):
                 self.assertEqual(editor.velocity.value(), old_velocity)
                 self.assertEqual(editor.options()['velocity'], old_velocity)
             finally:
-                editor.close()
+                close_widget(editor)
 
     def test_main_window_rejected_settings_never_apply_or_save_dialog_values(self):
         window = self.window()

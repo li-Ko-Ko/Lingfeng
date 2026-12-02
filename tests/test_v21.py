@@ -32,24 +32,29 @@ class MusicTests(unittest.TestCase):
         for command in ('root_step:1','diatonic:1','inversion:0','inversion:2'):
             p=Project();p.put_chord(Chord(480,480,48,'',4,pattern='up'))
             c=p.chords[0];self.assertEqual([n.pitch for n in c.notes],[48])
-            change_chords(p,{c.id},command);c=p.chords[0]
-            expected=49 if command=='root_step:1' else 50 if command=='diatonic:1' else 48
-            self.assertEqual([n.pitch for n in c.notes],[expected]);self.assertEqual(analyze(c,p).pattern,'up')
+            if command.startswith(('root_step:','diatonic:')):
+                with self.assertRaises(ValueError):change_chords(p,{c.id},command)
+            else:
+                change_chords(p,{c.id},command)
+            self.assertEqual([n.pitch for n in p.chords[0].notes],[48]);self.assertEqual([(n.start,n.duration) for n in c.render_notes()],[(480,432)])
     def test_changing_pattern_and_bounds_together_honors_new_pattern(self):
         p=Project();p.put_chord(Chord(0,3840,pattern='up'));c=copy.deepcopy(p.chords[0])
         c.start=960;c.duration=4800;c.pattern='offbeat';c.notes=None;p.put_chord(c)
         self.assertEqual(analyze(p.chords[0],p).pattern,'offbeat')
         self.assertEqual(signature(p.harmony_notes()),reference(c,p,960,5760))
     def test_root_step_preserves_quality_rhythm_timing_velocity_and_resets_bass(self):
+        from lingfeng.platform.chord_preferences import chord_scan_ranges, set_chord_scan_ranges
+        self.addCleanup(set_chord_scan_ranges,chord_scan_ranges())
+        set_chord_scan_ranges((36,59,60,95))
         for command in ('root_step:1','root:1'):
             p=Project();c=Chord(480,3840,48,'7',4,pattern='up',gate=.71,velocity=88,octave=1);p.chords=[c]
             change_chords(p,{c.id},command);result=p.chords[0]
             self.assertEqual((result.root%12,result.quality,result.bass),(1,'7',None))
             for key in ('id','start','duration','pattern','gate','velocity','octave'):self.assertEqual(getattr(result,key),getattr(c,key))
     def test_bass_replacement_does_not_add_upper_notes_or_modify_their_events(self):
-        c=Chord(0,3840,48,'',4,notes=[Note(0,960,52,71),Note(0,2400,55,82),Note(0,3840,60,93)])
+        c=Chord(0,3840,48,'',4,notes=[Note(0,960,40,71),Note(0,1200,48,83),Note(0,2400,52,82),Note(0,3840,55,93)])
         ids=[n.id for n in c.notes];top=copy.deepcopy(c.notes[1:]);invert_chord(c,0)
-        self.assertEqual(c.notes[0].pitch,48);self.assertEqual(c.notes[1:],top);self.assertEqual([n.id for n in c.notes],ids);self.assertIsNone(c.bass)
+        self.assertEqual(c.notes[0].pitch,36);self.assertEqual(c.notes[1:],top);self.assertEqual([n.id for n in c.notes],ids);self.assertIsNone(c.bass)
         invert_chord(c,2);self.assertEqual(c.notes[0].pitch,43);self.assertEqual(c.notes[1:],top)
     def test_diatonic_changes_quality_and_restores_root_position(self):
         p=Project();c=Chord(0,3840,48,'',4);p.chords=[c];change_chords(p,{c.id},'diatonic:1')
@@ -76,16 +81,20 @@ class MusicTests(unittest.TestCase):
                         self.assertEqual((result.name,result.pattern,result.gate,result.velocity),(c.name,pattern,.73,83))
     def test_four_adjacent_chords_take_different_positions_in_same_bar(self):
         p=Project();p.chords=[Chord(i*960,960,root,quality,pattern='up') for i,(root,quality) in enumerate(((48,''),(53,''),(55,''),(57,'m')))]
+        expected=[reference(c,p,c.start,c.end) for c in p.chords]
         for c in list(p.chords):change_chords(p,{c.id},'pattern:up')
-        for c in p.chords:self.assertEqual(signature(c.render_notes()),reference(c,p,c.start,c.end))
+        self.assertEqual([signature(c.render_notes()) for c in p.chords],expected)
         self.assertEqual([c.notes[0].pitch for c in p.chords],[36,57,43,60])
-    def test_moving_and_resizing_named_pattern_resets_note_metadata_only(self):
+    def test_moving_and_resizing_preserve_played_dynamics_and_spelling(self):
         p=Project();c=Chord(0,3840,48,'7',4,pattern='quarters',velocity=79);c.materialize()
         for n in c.notes:n.velocity=110;n.flat=True
+        shifted=[(a+1200,d,k,v) for a,d,k,v in signature(c.render_notes())]
         p.chords=[c];move_chords(p,{c.id},1200);result=p.chords[0]
-        self.assertEqual(signature(result.render_notes()),reference(c,p,1200,5040));self.assertTrue(all(n.velocity==79 and not n.flat for n in result.notes))
+        self.assertEqual(signature(result.render_notes()),shifted)
+        self.assertTrue(all(n.velocity==110 and n.flat for n in result.notes))
         repartition_chord(p,c.id,1680,7000);result=p.chords[0]
-        self.assertEqual(signature(result.render_notes()),reference(c,p,1680,7000));self.assertEqual(result.name,c.name)
+        clipped=sorted((max(a,1680),a+d-max(a,1680),k,v) for a,d,k,v in shifted if a+d>1680)
+        self.assertEqual(signature(result.render_notes()),clipped);self.assertEqual(result.name,c.name)
     def test_custom_rhythm_moves_without_reset_and_resize_preserves_uncovered_events(self):
         p=Project();c=Chord(960,3840,notes=[Note(113,431,48,71),Note(728,997,52,83),Note(1801,514,55,102)])
         self.assertIsNone(analyze(c,p));p.chords=[c];before=copy.deepcopy(c.notes);move_chords(p,{c.id},480)
@@ -107,7 +116,8 @@ class MusicTests(unittest.TestCase):
         self.assertEqual(signature(loaded.harmony_notes()),before);move_chords(loaded,{c.id},240)
         with tempfile.TemporaryDirectory(dir='tmp') as folder:
             path=Path(folder)/'bar-pattern.lfs';loaded.save(path);again=Project.load(path)
-        self.assertEqual(signature(again.harmony_notes()),reference(c,p,1200,5040));self.assertEqual(analyze(again.chords[0],again).pattern,'up')
+        self.assertEqual(signature(again.harmony_notes()),[(a+240,d,k,v) for a,d,k,v in before])
+        self.assertEqual(again.to_dict(),loaded.to_dict())
 
 class InterfaceTests(unittest.TestCase):
     def setUp(self):
@@ -136,10 +146,11 @@ class InterfaceTests(unittest.TestCase):
         menu=lane.context_menu(QPoint(round(lane.x_at(960)),25));self.assertFalse(any(a.isCheckable() for a in menu.inversion_menu.actions()))
         menu.inversion_menu.actions()[1].trigger();self.assertEqual(w.project.chords[0].name,'Dm/F')
         QTest.keyClick(lane,Qt.Key.Key_Down,Qt.KeyboardModifier.AltModifier);self.assertEqual(w.project.chords[0].name,'C')
-    def test_live_move_resize_and_undo_keep_worker_and_bar_phase(self):
+    def test_live_move_resize_and_undo_keep_worker_and_performed_events(self):
         w=self.w;c=w.project.chords[0];c.pattern='up';w.refresh();w.toggle_play();worker=w.transport.thread;clock=w.transport.start_time
-        w.chord_command('move:1200',{c.id},w.roll);self.assertEqual(signature(next(x for x in w.project.chords if x.id==c.id).render_notes()),reference(c,w.project,1200,5040))
-        w.change_chord_structure(resize_chord(next(x for x in w.project.chords if x.id==c.id),1680,6240,project=w.project));self.assertEqual(signature(next(x for x in w.project.chords if x.id==c.id).render_notes()),reference(c,w.project,1680,6240))
+        shifted=[(a+1200,d,k,v) for a,d,k,v in signature(c.render_notes())]
+        w.chord_command('move:1200',{c.id},w.roll);self.assertEqual(signature(next(x for x in w.project.chords if x.id==c.id).render_notes()),shifted)
+        w.change_chord_structure(resize_chord(next(x for x in w.project.chords if x.id==c.id),1680,6240,project=w.project));self.assertEqual(signature(next(x for x in w.project.chords if x.id==c.id).render_notes()),[(max(a,1680),a+d-max(a,1680),k,v) for a,d,k,v in shifted if a+d>1680])
         w.undo();w.redo();self.assertIs(w.transport.thread,worker);self.assertEqual(w.transport.start_time,clock);self.assertTrue(w.transport.playing)
 
 if __name__=='__main__':unittest.main()

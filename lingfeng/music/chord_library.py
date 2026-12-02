@@ -228,10 +228,9 @@ def apply_preset(project,chord_id,preset):
             events=clipped_bar_events(Rhythm(preset.pattern,tuple(pitches),chord.gate),chord.duration,
                                       bar_grid(chord.start,chord.end,project))
             chord.notes=[Note(t,d,p,chord.velocity_for_pitch(p,pitches)) for t,d,p in events]
-            chord.pattern='block'
-            chord.bar_aligned=False
-            chord.custom_rhythm=False
         elif preset.events:
             chord.notes=render_rhythm(preset,pitches,chord.duration)
-            chord.custom_rhythm=True
         else:raise ValueError('该条目仅提供来源资料。')
+        chord.pattern='block'
+        chord.bar_aligned=False
+        chord.custom_rhythm=False

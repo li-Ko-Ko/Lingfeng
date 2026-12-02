@@ -172,11 +172,16 @@ class ChordDialog(QDialog):
         for pc,name in enumerate(SHARP):self.root.addItem(name,pc)
         self.root.setCurrentIndex(self.root.findData(root));form.addRow(tr('根音'),self.root)
         self.quality=QComboBox()
-        from lingfeng.music.chord_operations import quality_items
+        from lingfeng.music.chord_operations import chord_edit_state, quality_items
         from lingfeng.platform.chord_preferences import quick_qualities
+        self.local_symbol, bass_voicing=chord_edit_state(chord,project)
+        self.editable_bass=bool(bass_voicing)
+        self.rebuild_selections={}
+        self.reapply_quality=False
         self.quality_labels=dict(quality_items())
         codes=quick_qualities()
-        if quality not in codes:codes=codes+[quality]
+        for value in (quality, self.local_symbol.quality if self.local_symbol else quality):
+            if value not in codes:codes=codes+[value]
         for code in codes:self.quality.addItem(self.quality_labels.get(code,written_quality(code)),code)
         self.quality.setCurrentIndex(self.quality.findData(quality))
         quality_controls=QHBoxLayout()
@@ -214,7 +219,12 @@ class ChordDialog(QDialog):
             combo.currentIndexChanged.connect(lambda:self.regenerate.setChecked(True))
         if chord.notes is not None:
             label=QLabel(tr('默认重新生成完整和弦音。取消勾选且根音、性质不变时，保留实际音符编辑。'));label.setWordWrap(True);form.addRow(label)
+        self.quality_rebuild_notice=QLabel(tr('更改性质将按当前根音重新生成标准原位和弦，替换块内 MIDI。'))
+        self.quality_rebuild_notice.setWordWrap(True)
+        self.quality_rebuild_notice.hide()
+        form.addRow(self.quality_rebuild_notice)
         self.preview=QLabel();form.addRow(tr('罗马数字 / 和弦名称'),self.preview)
+        self.quality.activated.connect(self.quality_chosen)
         self.root.currentIndexChanged.connect(self.follow_root)
         for combo in [self.root,self.quality,self.bass,self.start,self.duration]:
             signal=combo.currentIndexChanged if isinstance(combo,QComboBox) else combo.valueChanged
@@ -223,6 +233,9 @@ class ChordDialog(QDialog):
         self.buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self.accept);self.buttons.rejected.connect(self.reject)
         form.addRow(self.buttons);self.setMinimumWidth(420)
+        for combo in (self.root,self.quality,self.bass):
+            combo.setPlaceholderText('?')
+        self.regenerate.toggled.connect(self.update_editable_fields)
         self.regenerate.toggled.connect(self.update_preview)
         for register in (self.bass_register,self.chord_register):
             register.editTextChanged.connect(self.update_preview)
@@ -234,9 +247,32 @@ class ChordDialog(QDialog):
                     bass_start=self.bass_register.pitch(),chord_start=self.chord_register.pitch(),
                     gate=self.gate.value(),velocity=self.velocity.value())
 
+    def update_editable_fields(self,rebuild):
+        self.reapply_quality=False
+        symbol=self.local_symbol
+        bass=None if symbol is None or symbol.bass_unknown else symbol.root if symbol.bass is None else symbol.bass
+        for combo,key,actual,editable in (
+                (self.root,'root',symbol.root if symbol else None,self.editable_bass),
+                (self.quality,'quality',symbol.quality if symbol else None,symbol is not None),
+                (self.bass,'bass',bass,self.editable_bass)):
+            blocked=combo.blockSignals(True)
+            current=combo.currentData()
+            if not rebuild and (not editable or current==self.initial_options[key]):
+                self.rebuild_selections[combo]=(current,actual)
+                combo.setCurrentIndex(combo.findData(actual) if actual is not None else -1)
+            elif rebuild and combo in self.rebuild_selections:
+                previous,original=self.rebuild_selections.pop(combo)
+                if not editable or current==original:
+                    combo.setCurrentIndex(combo.findData(previous))
+            combo.setEnabled(rebuild or editable)
+            combo.blockSignals(blocked)
+        self.full_quality_button.setEnabled(rebuild or self.local_symbol is not None)
+        self.quality_rebuild_notice.setVisible(not rebuild and self.local_symbol is not None and not self.editable_bass)
+
     def choose_full_quality(self):
         from lingfeng.ui.chord_settings_dialog import ChordQualityPickerDialog
-        dialog=ChordQualityPickerDialog(self.root.currentData(),self.quality.currentData(),self)
+        dialog=ChordQualityPickerDialog(self.root.currentData(),self.quality.currentData(),self,
+                                       rebuilds_block=not self.regenerate.isChecked() and not self.editable_bass)
         code=dialog.value() if dialog.exec()==QDialog.DialogCode.Accepted else None
         dialog.deleteLater()
         if code is None:return
@@ -246,9 +282,15 @@ class ChordDialog(QDialog):
             index=self.quality.count()-1
         self.quality.model().item(index).setEnabled(True)
         self.quality.setCurrentIndex(index)
+        self.quality_chosen()
+
+    def quality_chosen(self):
+        if not self.regenerate.isChecked() and self.local_symbol is not None and not self.editable_bass:
+            self.reapply_quality=True
+            self.update_preview()
 
     def follow_root(self):
-        self.bass.setCurrentIndex(self.bass.findData(self.root.currentData()))
+        if self.bass.isEnabled():self.bass.setCurrentIndex(self.bass.findData(self.root.currentData()))
 
     def value(self):
         from lingfeng.music.chord_operations import change_root, change_quality, replace_bass
@@ -256,29 +298,39 @@ class ChordDialog(QDialog):
         options=self.options();initial=self.initial_options
         root,quality,bass=options['root'],options['quality'],options['bass']
         rebuild=self.regenerate.isChecked()
-        if not rebuild and (self.creating or chord.instrument_analysis is not None):
-            # Template values and a symbol derived from the instrument roll are
-            # suggestions here. Only fields the user changed should edit MIDI.
-            if (root,bass)==(initial['root'],initial['bass']):bass=chord.bass
-            if root==initial['root']:root=chord.root%12
-            if quality==initial['quality']:quality=chord.quality
-        if bass==root:bass=None # Root-position bass keeps the existing project representation.
-        symbol_changed=(root,quality,bass)!=(chord.root%12,chord.quality,chord.bass)
-        if not rebuild:chord.materialize()
-        if not rebuild and not chord.recognition_disabled:
-            if root!=chord.root%12:change_root(chord,root,self.project,regenerate_notes=False)
-            if quality!=chord.quality:change_quality(chord,quality,self.project,regenerate_notes=False)
-            if bass!=chord.bass:replace_bass(chord,root if bass is None else bass,self.project)
+        symbol_changed=False
+        rebuild_quality=False
+        if rebuild:
+            if bass==root:bass=None
+        else:
+            chord.materialize()
+            symbol=self.local_symbol
+            if symbol is not None:
+                if self.editable_bass and root!=symbol.root:
+                    change_root(chord,root,self.project,regenerate_notes=False)
+                    symbol_changed=True
+                if quality!=symbol.quality or self.reapply_quality:
+                    rebuild_quality=not self.editable_bass
+                    if not rebuild_quality:
+                        change_quality(chord,quality,self.project,regenerate_notes=False)
+                    symbol_changed=True
+                if self.editable_bass:
+                    requested_bass=None if bass==root else bass
+                    if requested_bass!=chord.bass and (symbol_changed or requested_bass!=symbol.bass):
+                        replace_bass(chord,root if requested_bass is None else requested_bass,self.project)
+                        symbol_changed=True
         chord.start=round(self.start.value()*PPQ);chord.duration=round(self.duration.value()*PPQ)
         for name in ('gate','velocity'):
             if rebuild or not self.creating or options[name]!=initial[name]:
                 setattr(chord,name,options[name]/100 if name=='gate' else options[name])
+        if rebuild_quality:
+            change_quality(chord,quality,self.project,regenerate_notes=False)
         if rebuild or symbol_changed:
-            if root!=chord.root%12:chord.root_accidental=None
-            chord.root=48+root;chord.quality=quality;chord.bass=bass;chord.recognized=True
-            chord.marked=chord.marked and not rebuild;chord.recognition_disabled=chord.marked
             chord.instrument_symbol_preference=None
         if rebuild:
+            if root!=chord.root%12:chord.root_accidental=None
+            chord.root=48+root;chord.quality=quality;chord.bass=bass;chord.recognized=True
+            chord.marked=False;chord.recognition_disabled=False
             chord.bass_unknown=False
             chord.notes=block_notes(chord,self.project,**{key:options[key] for key in
                                    ('bass_start','chord_start','bass_rhythm','chord_rhythm')})
@@ -298,7 +350,6 @@ class ChordDialog(QDialog):
 
     def update_preview(self):
         from lingfeng.music.chord_operations import roman_label, contextual_chord_name
-        if self.quality.currentIndex()<0:return
         valid=valid_registers(self.bass_register.pitch(),self.chord_register.pitch())
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid)
         if not valid:
@@ -331,7 +382,7 @@ class ChordMarkerDialog(QDialog):
         self.bass.setCurrentIndex(self.bass.findData(symbol.bass))
         form.addRow(tr('根音'),self.root);form.addRow(tr('和弦性质'),self.quality);form.addRow(tr('指定低音 / 转位'),self.bass)
         self.preview=QLabel();self.preview.setWordWrap(True);form.addRow(tr('罗马数字 / 和弦名称'),self.preview)
-        info=QLabel(tr('仅修改罗马数字与字母标识，不改变 MIDI；确认后同时禁用和弦及节奏型识别。取消禁用和弦识别将移除标记并恢复自动识别。'))
+        info=QLabel(tr('手工指定罗马数字与和弦名称并保留实际 MIDI。恢复和弦识别会移除这处标记。'))
         info.setWordWrap(True);form.addRow(info)
         for control in (self.root,self.quality,self.bass):control.currentIndexChanged.connect(self.update_preview)
         self.update_preview()

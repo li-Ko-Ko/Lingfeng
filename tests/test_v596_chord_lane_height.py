@@ -64,13 +64,11 @@ class ChordLaneHeightTests(unittest.TestCase):
                 with (
                     patch('lingfeng.ui.piano_roll.roman_label',return_value='i7') as roman,
                     patch('lingfeng.ui.piano_roll.contextual_chord_name') as letter,
-                    patch('lingfeng.ui.piano_roll.rhythm_label') as rhythm,
                 ):
                     lane.layer_key=None
                     lane.grab()
                     roman.assert_called_once()
                     letter.assert_not_called()
-                    rhythm.assert_not_called()
                 lane.set_velocity_visible(True);APP.processEvents()
                 self.assert_height_grip_edge(lane,at_bottom)
 

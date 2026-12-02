@@ -973,7 +973,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.mutate(tr('已调整和弦结构范围'),lambda p:repartition_chord(p,chord.id,chord.start,chord.end))
 
     def move_chord(self,chord):
-        self.mutate(tr('已移动／调整和弦区间，节奏型已更新'),lambda p:p.put_chord(chord))
+        self.mutate(tr('已移动或调整和弦区间'),lambda p:p.put_chord(chord))
 
     def edit_notes(self,roll,added,deleted,overwrite=True):
         # Every incoming note owns its time on its pitch: create, move, resize and paste.
@@ -1071,7 +1071,8 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             return
         if chords:
             if command in ('up','down') and roll.selected_chords:
-                if all(c.recognized and not c.recognition_disabled for c in self.project.chords if c.id in roll.selected_chords):self.chord_command('root_step:'+str(1 if command=='up' else -1),set(roll.selected_chords),roll)
+                from lingfeng.music.chord_operations import can_edit_chord_root
+                if all(can_edit_chord_root(c,self.project) for c in self.project.chords if c.id in roll.selected_chords):self.chord_command('root_step:'+str(1 if command=='up' else -1),set(roll.selected_chords),roll)
                 else:self.status_message(tr('更换根音要求所选和弦属性均可识别。'))
             elif command in ('scale_up','scale_down') and roll.selected_chords:
                 from lingfeng.music.chord_operations import can_move_diatonic
@@ -1221,7 +1222,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         from lingfeng.music.meter import losses
         melody,chords,rap,drums=losses(self.project,bars,numerator,denominator,include_drums=True)
         if not any((melody,chords,rap,drums)):return True
-        message=tr('缩短小节将删除或截断 {0} 个旋律音符、{1} 个和弦音符及 {2} 个说唱节奏事件，并裁切和弦区间、重新识别节奏型。是否继续？此操作可以撤销。',melody,chords,rap)
+        message=tr('缩短小节将删除或截断 {0} 个旋律音符、{1} 个和弦音符及 {2} 个说唱节奏事件，并裁切和弦区间。是否继续？此操作可以撤销。',melody,chords,rap)
         if drums:message=tr('受影响的鼓点数量为 {0}。',drums)+'\n'+message
         return QMessageBox.question(parent or self,tr('确认缩短小节'),message,QMessageBox.StandardButton.Yes|QMessageBox.StandardButton.No,QMessageBox.StandardButton.No)==QMessageBox.StandardButton.Yes
 
@@ -1487,7 +1488,6 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         from lingfeng.music.chord_operations import QUALITY_ORDER
         from lingfeng.platform.chord_preferences import degree_chord_sizes, settings_dict
         from lingfeng.platform.context_menu_preferences import settings_dict as menu_settings_dict
-        from lingfeng.platform.rhythm_preferences import settings_dict as rhythm_settings_dict
         from lingfeng.music.progression_catalog import CATALOG_VERSION
         try:
             from lingfeng.platform.preferences import save_preferences
@@ -1505,7 +1505,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
                 'drum_show_pitch':self.drum_show_pitch,
                 'repeat_project':self.repeat_project,
                 'navigator_layout':self.navigator_layout,'navigator_colors':self.navigator_colors,
-                'theme':'dark' if is_dark() else 'light','language':self.language,'colors':CUSTOM_PALETTES,'roll_coloring':ROLL_COLORING,'show_note_degrees':SHOW_NOTE_DEGREES,'show_information':self.show_information,'chord_ruler_scale':self.chord_ruler_scale,'chord_lane_height':self.chord_lane_height,'navigator_tracks':list(self.navigator_tracks),'navigator_height':self.navigator_height,'chord_order':QUALITY_ORDER,'chord_edit_options':self.chord_edit_options,'chord_velocity_options':velocity_options(),'keybindings':self.keybindings,'last_project_dir':self.last_project_dir,'progression_presets':self.progression_presets,'progression_catalog_version':CATALOG_VERSION,'accidental_preference':ACCIDENTAL_PREFERENCE,**settings_dict(include_recognition=True),**menu_settings_dict(),**rhythm_settings_dict()},getattr(self,'_preferences',{}))
+                'theme':'dark' if is_dark() else 'light','language':self.language,'colors':CUSTOM_PALETTES,'roll_coloring':ROLL_COLORING,'show_note_degrees':SHOW_NOTE_DEGREES,'show_information':self.show_information,'chord_ruler_scale':self.chord_ruler_scale,'chord_lane_height':self.chord_lane_height,'navigator_tracks':list(self.navigator_tracks),'navigator_height':self.navigator_height,'chord_order':QUALITY_ORDER,'chord_edit_options':self.chord_edit_options,'chord_velocity_options':velocity_options(),'keybindings':self.keybindings,'last_project_dir':self.last_project_dir,'progression_presets':self.progression_presets,'progression_catalog_version':CATALOG_VERSION,'accidental_preference':ACCIDENTAL_PREFERENCE,**settings_dict(include_recognition=True),**menu_settings_dict()},getattr(self,'_preferences',{}))
         except OSError as exc:self.status_message(tr('偏好设置未保存：{0}',exc))
 
     def change_language(self,language,persist=True):

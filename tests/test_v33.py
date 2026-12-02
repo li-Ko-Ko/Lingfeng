@@ -34,13 +34,14 @@ class RegenerationTests(unittest.TestCase):
         self.assertTrue(is_chord_tone(p,58,0));self.assertFalse(is_chord_tone(p,62,320))
         details=chord_details(p,c);self.assertIn('A#2',details);self.assertNotIn('D4',details);self.assertNotIn('F4',details)
 
-    def test_dialog_defaults_to_fragment_pattern_and_fills_all_voices(self):
+    def test_explicit_regeneration_fills_both_registers_of_a_bass_fragment(self):
         p=Project();c=bass_fragment();before=copy.deepcopy(c);d=ChordDialog(c,p)
         try:
-            self.assertTrue(d.regenerate.isChecked());self.assertEqual(d.pattern.currentData(),'quarters')
+            self.assertTrue(d.regenerate.isChecked())
+            self.assertEqual((d.bass_rhythm.currentData(),d.chord_rhythm.currentData()),('sustain','sustain'))
             result=d.value();p.put_chord(result);result=p.chords[0]
             self.assertEqual({n.pitch%12 for n in result.render_notes()},{10,2,5})
-            self.assertEqual(analyze(result,p).pattern,'quarters');self.assertEqual({n.duration for n in result.render_notes()},{864})
+            self.assertEqual(events(result),[(0,PPQ,pitch,c.velocity) for pitch in (46,62,65,70)])
             self.assertTrue(is_chord_tone(p,62,320));self.assertEqual(c,before)
         finally:d.deleteLater()
 
@@ -52,13 +53,12 @@ class RegenerationTests(unittest.TestCase):
             d.reject();self.assertEqual(events(c),before)
         finally:d.deleteLater()
 
-    def test_root_and_quality_quick_edits_rebuild_incomplete_chords(self):
-        for action,pcs,pitches in [('quality:m',{10,1,5},{46,58,61,65}),('root:0',{0,4,7},{36,48,52,55})]:
+    def test_symbol_edits_leave_an_unrecognized_bass_fragment_intact(self):
+        for action in ('quality:m','root:0'):
             with self.subTest(action=action):
-                p=Project();c=bass_fragment();p.chords=[c];change_chords(p,{c.id},action)
-                self.assertEqual(c.pattern,'quarters');self.assertEqual(analyze(c,p).pattern,'quarters')
-                self.assertEqual({n.pitch%12 for n in c.notes},pcs);self.assertEqual({n.pitch for n in c.notes},pitches)
-                self.assertEqual({(n.start,n.duration,n.velocity) for n in c.notes},{(0,864,c.velocity)});p.validate()
+                p=Project();c=bass_fragment();p.chords=[c];before=copy.deepcopy(c)
+                change_chords(p,{c.id},action)
+                self.assertEqual(c,before);p.validate()
 
     def test_bass_and_inversion_do_not_fill_missing_voices(self):
         for action in ('bass:2','inversion:1'):
@@ -66,7 +66,7 @@ class RegenerationTests(unittest.TestCase):
                 p=Project();c=bass_fragment();p.chords=[c];before=[(n.start,n.duration,n.velocity,n.id) for n in c.notes]
                 change_chords(p,{c.id},action)
                 self.assertEqual([(n.start,n.duration,n.velocity,n.id) for n in c.notes],before)
-                self.assertEqual(c.pattern,'bass_chord');self.assertEqual(c.notes[0].pitch%12,2)
+                self.assertEqual(c.pattern,'bass_chord');self.assertEqual(c.notes[0].pitch,46)
 
     def test_explicit_custom_lock_disables_automatic_fragment_recognition(self):
         p=Project();c=bass_fragment();c.custom_rhythm=True
@@ -147,10 +147,15 @@ class WindowTests(unittest.TestCase):
 
     def test_auxiliary_ruler_scale_uses_meter_beats_without_changing_snap(self):
         w=self.w;p=Project();p.set_markers([0],48,'Ionian',6,8);w.replace_project(p);w.roll.zoom=120;w.roll.update_ranges();w.roll.timeViewChanged.emit()
-        lane=w.chord_lane;grid=w.roll.grid;before=p.to_dict();w.change_chord_ruler(1)
-        xs=[x for x,_,label in lane.ruler_ticks() if label.startswith('1.')]
-        self.assertGreater(len(xs),2);self.assertEqual(xs[1]-xs[0],60)
-        w.change_chord_ruler(.5);xs=[x for x,_,label in lane.ruler_ticks() if label.startswith('1.')];self.assertEqual(xs[1]-xs[0],30)
+        lane=w.chord_lane;grid=w.roll.grid
+        for mode,beat_width,beats in [('grouped',180,2),('units',60,6)]:
+            p.notation['beat_lines']=mode;before=p.to_dict()
+            for scale in (1,.5):
+                w.change_chord_ruler(scale)
+                xs=[x for x,_,label in lane.ruler_ticks() if label.startswith('1.')]
+                self.assertEqual(len(xs),int(beats/scale))
+                self.assertEqual(xs,[xs[0]+i*beat_width*scale for i in range(len(xs))])
+            self.assertEqual(p.to_dict(),before)
         for target in (w.chord_lane,w.roll.lane,w.harmony_window.top_lane):self.assertEqual(target.aux_ruler_scale,.5)
         self.assertEqual(w.roll.grid,grid);self.assertEqual(p.to_dict(),before)
         w.change_chord_ruler(0);self.assertEqual(list(lane.ruler_ticks()),[])

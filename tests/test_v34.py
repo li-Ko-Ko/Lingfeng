@@ -127,13 +127,17 @@ class DataTests(unittest.TestCase):
         change_chords(p,{c.id},'quality:maj7');self.assertIsNone(c.bass);self.assertEqual(c.pattern,'quarters');self.assertEqual(min(n.pitch for n in c.notes)%12,0)
         change_chords(p,{c.id},'root:7');self.assertEqual({n.pitch%12 for n in c.notes},{7,11,2,6});self.assertEqual(c.velocity,81)
 
-    def test_progression_keep_and_fallback_preserve_regions(self):
-        from lingfeng.music.rhythm import analyze
+    def test_explicit_progression_texture_preserves_regions_and_replaces_old_attacks(self):
         p=Project();p.chords=[Chord(0,3840,pattern='up'),Chord(3840,3840,custom_rhythm=True,notes=[Note(35,777,60,40)])]
         before=[(c.start,c.duration,c.id) for c in p.chords]
-        apply(p,p.chords[0].id,'IV V',True,'quarters',90)
+        apply(p,p.chords[0].id,'IV V',pattern='quarters',velocity=90)
         self.assertEqual([(c.start,c.duration,c.id) for c in p.chords],before)
-        self.assertEqual([analyze(c,p).pattern for c in p.chords],['up','quarters'])
+        self.assertEqual([c.root%12 for c in p.chords],[5,7])
+        for chord in p.chords:
+            self.assertEqual({(n.start,n.duration) for n in chord.notes},
+                             {(i*PPQ,864) for i in range(4)})
+            self.assertEqual({n.pitch%12 for n in chord.notes},
+                             {(chord.root+interval)%12 for interval in (0,4,7)})
         self.assertTrue(all(n.velocity==90 for n in p.harmony_notes()))
 
     def test_all_quality_progression_capture_roundtrips(self):
@@ -232,11 +236,13 @@ class InterfaceTests(unittest.TestCase):
         r=w.roll;r.play_tick=5;r.cursor_tick=5;r.playback_clock=lambda:970
         self.assertEqual(r.visual_tick(),970);r.playback_clock=w.transport.position;r.play_tick=None
 
-    def test_root_edit_regenerates_even_after_unchecking_when_fully_recognized(self):
+    def test_root_edit_with_regeneration_off_transposes_the_performed_notes(self):
         c=Chord(0,1920,48,pattern='quarters');c.materialize();d=ChordDialog(c,self.w.project)
         try:
             d.root.setCurrentIndex(d.root.findData(7));d.regenerate.setChecked(False)
-            value=d.value();self.assertEqual(value.root%12,7);self.assertIsNone(value.notes);self.assertEqual(value.pattern,'quarters')
+            value=d.value();self.assertEqual(value.root%12,7)
+            self.assertEqual(signature(value.notes),[(n.start,n.duration,n.pitch+7,n.velocity) for n in c.notes])
+            self.assertEqual([n.id for n in value.notes],[n.id for n in c.notes])
         finally:d.deleteLater()
 
     def test_replay_and_edit_shortcuts_and_single_move_audition(self):

@@ -2,14 +2,13 @@
 import os,sys,copy,unittest
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from unittest.mock import patch
-from PySide6.QtCore import QPoint,Qt
+from PySide6.QtCore import QEvent,QPoint,Qt
 from PySide6.QtWidgets import QApplication,QMenu
 from PySide6.QtTest import QTest
 from lingfeng.music.model import Project, Note, Chord
 from lingfeng.music.chord_operations import blank_chord
 from lingfeng.music.note_operations import overwrite_note, NoteClipboard, repartition_chord, resize_chord
 from lingfeng.music.rhythm import analyze, label, extend, _recognize, _recognize_bar
-from tests.music_reference import bar_events
 from lingfeng.ui.main_window import MainWindow
 from lingfeng.platform import chord_preferences
 from lingfeng.engraving.lyrics import put, events, matching_issues
@@ -59,7 +58,9 @@ class InterfaceTests(unittest.TestCase):
         self.warning=patch('lingfeng.ui.main_window.QMessageBox.warning',side_effect=AssertionError('Unexpected warning'));self.warning.start()
         self.w=MainWindow(Project());self.w.change_language('zh',False);self.w.resize(1250,900);self.w.show();self.w.timer.stop();self.w.autosave.stop();self.w.transport.close();self.w.transport.synth=Synth();APP.processEvents()
     def tearDown(self):
-        self.w.dirty=False;self.w.close();self.w.deleteLater();APP.processEvents();self.hook.stop();self.warning.stop();self.assertFalse(self.errors)
+        self.w.dirty=False;self.w.close();self.w.deleteLater()
+        APP.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+        APP.processEvents();self.hook.stop();self.warning.stop();self.assertFalse(self.errors)
     def set_music(self):
         w=self.w;w.project.notes=[Note(0,480,60,100),Note(480,960,60,70)];w.refresh();return w
     def test_resize_signal_and_properties_overwrite_with_undo_redo(self):
@@ -110,10 +111,14 @@ class InterfaceTests(unittest.TestCase):
     def test_rhythm_cards_menu_inspector_and_dialog_update_without_expanding(self):
         from lingfeng.ui.dialogs import ChordDialog
         w=self.w;c=picture_chord();w.project.chords=[c];w.refresh();r=w.harmony_window.roll;w.chord_selection({c.id},r)
-        self.assertIn('Sustained block',w.harmony_window.summary.toolTip());menu=r.lane.context_menu(QPoint(round(r.x_at(c.start+120)),25))
-        self.assertTrue(menu.pattern_menu.actions()[0].isChecked());d=ChordDialog(c,w.project);self.assertEqual(d.pattern.currentData(),'block');d.close()
+        self.assertIn('C7/E',w.harmony_window.summary.toolTip());menu=r.lane.context_menu(QPoint(round(r.x_at(c.start+120)),25))
+        self.assertTrue(menu.pattern_menu.actions()[0].isEnabled())
+        self.assertFalse(any(action.isCheckable() for action in menu.pattern_menu.actions()))
+        d=ChordDialog(c,w.project)
+        self.assertEqual((d.bass_rhythm.currentData(),d.chord_rhythm.currentData()),('sustain','sustain'))
+        d.close()
         before=w.project.to_dict();w.change_chord_structure(resize_chord(c,0,1920));new=w.project.chords[0]
-        self.assertEqual(label(new),'Sustained block');self.assertIn('Sustained block',w.harmony_window.summary.toolTip())
+        self.assertEqual(label(new),'Sustained block');self.assertIn('时长 2',w.harmony_window.summary.toolTip())
         edited=copy.deepcopy(r.notes[0]);edited.duration=960;w.edit_notes(r,[edited],[])
         self.assertEqual(label(w.project.chords[0]),'未知节奏型');w.undo();self.assertEqual(label(w.project.chords[0]),'Sustained block')
         w.undo();self.assertEqual(w.project.to_dict(),before)
@@ -146,14 +151,19 @@ class RhythmTests(unittest.TestCase):
         p=Project();c=picture_chord();p.chords=[c];before=p.to_dict()
         self.assertEqual(label(c),'Sustained block');self.assertEqual(analyze(c).pitches,(40,52,55,58,60,64));self.assertEqual(p.to_dict(),before)
 
-    def test_shrink_move_expand_and_roundtrip_keep_detected_state(self):
+    def test_shrink_move_expand_and_roundtrip_keep_performed_voicing_and_dynamics(self):
         p=Project();c=picture_chord();p.chords=[c]
-        for a,b in ((0,1920),(0,960),(0,3840),(480,3360),(480,5760)):
-            repartition_chord(p,c.id,a,b);c=p.chords[0]
-            self.assertEqual(label(c),'Sustained block');self.assertEqual({n.pitch:n.velocity for n in c.render_notes()},{pitch:c.velocity for pitch in c.pitches})
-            self.assertEqual(sorted((n.start,n.duration,n.pitch,n.velocity) for n in c.render_notes()),bar_events(c,p,a,b));p=Project.from_dict(p.to_dict());c=p.chords[0];self.assertEqual(label(c),'Sustained block')
+        voicing=[(n.pitch,n.velocity) for n in c.notes]
+        for a,b,sounding_end in ((0,1920,1920),(0,960,960),(0,3840,960),(480,3360,960),(480,5760,960)):
+            repartition_chord(p,c.id,a,b)
+            expected=sorted((a,sounding_end,pitch,velocity) for pitch,velocity in voicing)
+            self.assertEqual(spans(p.harmony_notes()),expected)
+            p=Project.from_dict(p.to_dict())
+            c=p.chords[0]
+            self.assertEqual(spans(c.render_notes()),expected)
         from lingfeng.music.chord_operations import move_chords
-        move_chords(p,{c.id},960);self.assertEqual(label(p.chords[0]),'Sustained block')
+        move_chords(p,{c.id},960)
+        self.assertEqual(spans(p.harmony_notes()),[(a+960,b+960,k,v) for a,b,k,v in expected])
 
     def test_patterns_recognize_edited_notes_and_preserve_each_hit_velocity(self):
         from lingfeng.music.model import PATTERNS
@@ -176,8 +186,9 @@ class RhythmTests(unittest.TestCase):
         c.notes[0].start+=120;c.notes[0].duration-=120;self.assertIsNone(analyze(c));c.notes[0].start-=120;c.notes[0].duration+=120
         c.notes[0].pitch=41;self.assertIn(41,analyze(c).pitches)
 
-    def test_short_known_pattern_survives_empty_offbeat_region(self):
+    def test_extending_silent_offbeat_region_keeps_it_silent(self):
         c=Chord(0,240,pattern='offbeat');p=Project();p.chords=[c];repartition_chord(p,c.id,0,1920)
-        self.assertEqual(analyze(p.chords[0]).pattern,'offbeat');self.assertTrue(p.harmony_notes())
+        self.assertEqual((p.chords[0].start,p.chords[0].end),(0,1920))
+        self.assertIsNone(analyze(p.chords[0]));self.assertEqual(p.harmony_notes(),[])
 
 if __name__=='__main__':unittest.main()

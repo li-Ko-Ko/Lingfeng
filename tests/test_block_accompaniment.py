@@ -57,6 +57,44 @@ class BlockAccompanimentTests(unittest.TestCase):
             longer = resize_chord(chord, 0, 6 * PPQ, project=p)
             self.assertEqual(longer.notes, chord.notes)
 
+    def test_quick_editor_uses_scanned_voices_only_for_partial_edits(self):
+        from lingfeng.music.meter import rescan_chord
+        for pitches,editable_symbol,editable_bass in (
+                ((60,),False,False),
+                ((60,64,67),True,False),
+                ((38,60,64,67),True,False),
+                ((41,62,65,69),True,True)):
+            with self.subTest(pitches=pitches):
+                chord=Chord(0,PPQ,notes=[Note(0,PPQ,p) for p in pitches])
+                project=Project(chords=[chord])
+                rescan_chord(project,chord)
+                d=ChordDialog(chord,project)
+                self.addCleanup(d.deleteLater)
+                d.regenerate.setChecked(False)
+                self.assertEqual(d.root.isEnabled(),editable_bass)
+                self.assertEqual(d.quality.isEnabled(),editable_symbol)
+                self.assertEqual(d.full_quality_button.isEnabled(),editable_symbol)
+                self.assertEqual(d.bass.isEnabled(),editable_bass)
+                self.assertEqual(d.quality_rebuild_notice.isHidden(),not editable_symbol or editable_bass)
+                if not editable_bass:
+                    d.bass.setCurrentIndex(d.bass.findData(7))
+                if not editable_symbol:
+                    d.root.setCurrentIndex(d.root.findData(2))
+                    d.quality.setCurrentIndex(d.quality.findData('m'))
+                self.assertEqual(d.value().notes,chord.notes)
+                if editable_symbol and not editable_bass:
+                    d.quality.activated.emit(d.quality.currentIndex())
+                    self.assertEqual({n.pitch for n in d.value().notes},{36,60,64,67})
+                    d.quality.setCurrentIndex(d.quality.findData('m'))
+                    d.duration.setValue(2)
+                    standard=d.value()
+                    self.assertEqual((standard.root%12,standard.quality,standard.bass,standard.bass_unknown),(0,'m',None,False))
+                    self.assertEqual({(n.pitch,n.start,n.duration) for n in standard.notes},
+                                     {(pitch,0,2*PPQ) for pitch in (36,60,63,67)})
+                d.regenerate.setChecked(True)
+                self.assertTrue(all(w.isEnabled() for w in (d.root,d.quality,d.bass,d.full_quality_button)))
+                self.assertTrue(d.value().notes)
+
     def test_edit_quality_without_regeneration_keeps_separate_bass_and_played_gates(self):
         chord = Chord(0, 4 * PPQ, bass=4, notes=[Note(0, 3*PPQ, 40, 64)])
         for tick, length, velocity in ((0, 600, 72), (PPQ, 400, 99)):

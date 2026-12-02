@@ -16,6 +16,9 @@ def events(chord):return sorted((n.start,n.duration,n.pitch,n.velocity) for n in
 
 class QualityTests(unittest.TestCase):
     def test_two_beat_vi_to_vi7_keeps_quarter_blocks_and_all_other_properties(self):
+        from lingfeng.platform.chord_preferences import chord_scan_ranges, set_chord_scan_ranges
+        self.addCleanup(set_chord_scan_ranges,chord_scan_ranges())
+        set_chord_scan_ranges((36,59,60,95))
         for materialized in (False,True):
             with self.subTest(materialized=materialized):
                 p=Project();c=Chord(PPQ,2*PPQ,57,'m',pattern='quarters',gate=.75,velocity=83,octave=1,flat=True)
@@ -37,18 +40,23 @@ class QualityTests(unittest.TestCase):
                 self.assertEqual(analyze(c,p).pattern,pattern)
                 before={(n.start,n.velocity) for n in c.notes}
                 change_chords(p,{c.id},'quality:m9')
-                self.assertEqual((c.pattern,c.bass,c.gate,c.velocity), (pattern,None,.8,77))
-                self.assertEqual({(n.start,n.velocity) for n in c.notes},before)
+                self.assertEqual((c.bass,c.gate,c.velocity),(None,.8,77))
+                if pattern=='alberti':
+                    # The upper Alberti line contains A and E. C only sounded below.
+                    self.assertEqual([(n.start,n.duration,n.pitch,n.velocity) for n in c.notes],
+                                     [(0,6500,pitch,77) for pitch in (45,60,64,67,69,71)])
+                else:
+                    self.assertEqual({(n.start,n.velocity) for n in c.notes},before)
                 self.assertEqual(c.quality,'m9');p.validate()
 
     def test_custom_rhythm_keeps_event_timing_and_lock(self):
         for locked in (False,True):
             with self.subTest(locked=locked):
-                p=Project();c=Chord(480,3000,notes=[Note(120,350,60,90),Note(740,460,64,71),Note(990,710,67,101)],custom_rhythm=locked);p.chords=[c]
+                p=Project();c=Chord(480,3000,notes=[Note(0,460,36,82),Note(120,350,60,90),Note(740,460,64,71),Note(990,710,67,101)],custom_rhythm=locked);p.chords=[c]
                 before=[(n.start,n.duration,n.velocity,n.id) for n in c.notes]
                 change_chords(p,{c.id},'quality:m')
                 self.assertEqual([(n.start,n.duration,n.velocity,n.id) for n in c.notes],before)
-                self.assertEqual([n.pitch for n in c.notes],[60,63,67]);self.assertEqual(c.custom_rhythm,locked)
+                self.assertEqual([n.pitch for n in c.notes],[36,60,63,67]);self.assertEqual(c.custom_rhythm,locked)
                 self.assertIsNone(analyze(c,p))
 
     def test_dialog_quality_edit_regenerates_by_default(self):

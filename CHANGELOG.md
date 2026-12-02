@@ -4,6 +4,25 @@
 
 Versions with generated release archives only; local work is recorded in `CHANGELOG_LOCAL.md`（仅本地 / local only）. Archive generation does not imply uploading or publishing. See [README](README.md) and [HELP](docs/HELP.md) for usage. Releases are grouped into version families: `0.50.x` belongs to **0.5**. Application releases and project-format versions are maintained separately.
 
+## 0.7 系列 / 0.7 family
+
+### 0.72.2 — 简谱编曲与 Windows 免安装版 / Songwriting and portable Windows build
+
+2026-12-02
+
+- 和弦预设在变拍号处按原小节的节奏位置生成，再在边界截断。截短琶音只剩上方声部时，替换低音或转位可保留其实际音符。补齐了和弦性质定义错误的英文提示，并更新和弦识别菜单的帮助。
+- 局部和弦编辑依据实际 MIDI 音域。低音已确定且其音高类也出现在上方声部时可替换根音、性质、低音或转位。已有可用和弦名但缺少这项条件时，只可替换性质，并按当前根音重建原位标准和弦。无可用和弦名时仍可手动编辑 MIDI 或明确重新生成整块。伴奏预设写入演奏音符，日常编辑不追踪和弦块的节奏型。
+- 与上一个免安装版 0.68.1 相比，可分别编写低音与上方和弦的节奏，按拍号和来源检索进行或鼓型，在卷帘和简谱中使用自定拍组，并在 MIDI 和 DAW 迁移包中保留弱起或中途短小节之后的小节位置。
+- 首页以八张实际界面截图展示从旋律、伴奏到排练简谱的工作流。Windows x64 ZIP 随附六组音源，完整解压后运行 `Lingfeng/Lingfeng.exe`。
+
+Chord presets now follow their bar-relative rhythms up to a meter change. Changing bass or inversion preserves the remaining upper voice of a cropped arpeggio. This build also adds the English error message for an invalid chord quality definition and updates the chord recognition help.
+
+A local root, bass or inversion change requires a determined bass pitch class that is also played in the upper voices. When the chord can be named but the bass does not meet that condition, changing the quality rebuilds a standard root-position chord. Unnamed regions remain editable as MIDI or through explicit whole-block regeneration. Applied textures are written as performed notes.
+
+Since the previous portable build, 0.68.1, bass and upper voices can use independent rhythms. The progression and drum libraries support meter and source filters, custom beat groups appear on the roll and score, and exported MIDI preserves bar positions after pickups and short measures. The README illustrates these workflows with eight in-app screenshots.
+
+[下载 Windows x64 ZIP / Download](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.72.2/Lingfeng-0.72.2-Windows-x64.zip) · [SHA-256](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.72.2/Lingfeng-0.72.2-Windows-x64.zip.sha256)
+
 ## 0.6 系列 / 0.6 family
 
 ### 0.68.1 — 空白工程与文件拖放 / Blank projects and drag and drop

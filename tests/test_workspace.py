@@ -35,11 +35,16 @@ class ChordRegionTests(unittest.TestCase):
         p=Project();c=blank_chord(p,480);self.assertEqual(c.render_notes(),[])
         d=ChordDialog(c,p);value=d.value();self.assertTrue(value.recognized);self.assertTrue(value.render_notes());d.deleteLater()
     def test_quality_keeps_rhythm_pattern_replaces_custom_edits(self):
-        p=Project();c=Chord(480,3840,notes=[Note(120,360,60),Note(720,480,64),Note(960,720,67)]);p.chords=[c]
-        change_chords(p,{c.id},'quality:m');self.assertEqual([(n.start,n.duration,n.pitch) for n in c.notes],[(120,360,60),(720,480,63),(960,720,67)])
-        change_chords(p,{c.id},'pattern:up')
+        c=Chord(480,3840,notes=[Note(0,960,36),Note(120,360,60),Note(720,480,64),Note(960,720,67)])
+        p=Project(chords=[c])
+        change_chords(p,{c.id},'quality:m')
+        self.assertEqual([(n.start,n.duration,n.pitch) for n in c.notes],
+                         [(0,960,36),(120,360,60),(720,480,63),(960,720,67)])
         from tests.music_reference import bar_events
-        self.assertEqual(sorted((n.start,n.duration,n.pitch,n.velocity) for n in c.render_notes()),bar_events(c,p,c.start,c.end));p.validate()
+        template=copy.copy(c);template.pattern='up'
+        expected=bar_events(template,p,c.start,c.end)
+        change_chords(p,{c.id},'pattern:up')
+        self.assertEqual(sorted((n.start,n.duration,n.pitch,n.velocity) for n in c.render_notes()),expected);p.validate()
     def test_batch_transpose_and_bounds_are_atomic(self):
         p=Project();p.chords=[Chord(0,3840),Chord(3840,3840,notes=[Note(0,960,108)])]
         before=p.to_dict()

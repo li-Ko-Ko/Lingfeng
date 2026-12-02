@@ -65,7 +65,7 @@ class InstrumentRecognitionTests(unittest.TestCase):
         before = project.to_dict()
         project.instrument_notes = [Note(0, 960, p) for p in (60, 64, 67)]
         project.rescan_changed_harmony(before)
-        self.assertEqual(project.chords[0].name, 'C')
+        self.assertEqual(project.chords[0].name, 'C/?')
         self.assertEqual(project.harmony_notes(), [])
         before = project.to_dict()
         project.instrument_notes.clear()

@@ -9,12 +9,12 @@
 
 ## 音乐数据
 
-0.72.0 的自定义和弦性质在工程中以 `名称@音级公式` 标识，例如 `glow@1.3.#4`。未找到有效低音但上方和弦已识别时，和弦块保存 `bass_unknown: true`，用 `/?` 显示。快捷编辑生成的结果保存在 `notes` 中。用户的识别音域保存在本机偏好 `chord_scan_ranges`，四个值依次为低音下限、低音上限、和弦下限、和弦上限，均含端点。
+0.72.0 的自定义和弦性质在工程中以 `名称@音级公式` 标识，例如 `glow@1.3.#4`。未找到有效低音但上方和弦已识别时，和弦块保存 `bass_unknown: true`，用 `/?` 显示。局部替换同时检查已识别的和弦名称与实际 MIDI。对有名称的和弦，若低音未确定或其音高类未在上方和弦音域内出现，只可替换性质；此操作按当前根音和所选性质重新生成标准和弦并写入 `notes`，根音、低音、转位三项禁用。没有可用名称时，四项均禁用，仍可手动编辑 MIDI 或整块重新生成。用户的识别音域保存在本机偏好 `chord_scan_ranges`，四个值依次为低音下限、低音上限、和弦下限、和弦上限，均含端点。
 
 时间为整数 tick，PPQ=960。所有音乐事件保存实际演奏顺序，不因谱面压缩而改变。
 
 - `notes`：绝对起点、时值、MIDI 音高、力度、歌词、等音显示偏好、唯一 ID。
-- `chords`：绝对起点、时值、根音、性质、指定低音、节奏型、gate、力度、八度、识别状态。`notes: null` 按节奏型生成；显式 `notes` 使用相对和弦起点 tick。显式音符也可匹配内置节奏；界面根据实际音符重新识别节奏型，允许不同配器与力度，不以存储方式判定“自定义”。识别结果不额外写入工程或改动音符。
+- `chords`：绝对起点、时值、根音、性质、指定低音、gate、力度、八度及和弦名称识别状态。快捷编辑和伴奏预设将实际音符写入 `notes`，起点为相对和弦块的 tick，逐音保存时值、MIDI 音高与力度。块不追踪当前节奏型。旧工程的 `notes: null` 仍按原 `pattern` 生成，以保留演奏。
 - `contexts`：覆盖全曲的主音／调式区间。
 - `measures`：拍号、段落名、手动换行；`marks` 保留旧版独立标记边界；批量设置应用于明确选中的小节；单小节还可独立向后应用调性或完整拍号。
 - `volumes`：两轨 CC7 音量；`audio`：MIDI 设备与 GM program（0–127）。试听静音属于会话状态。
@@ -143,11 +143,11 @@ Local display preferences live in `preferences.json`. The `rhythm_guides` object
 
 ## 会话与本机偏好
 
-0.57 新增本机布尔偏好 `rhythm_recognition`，缺省为 true。关闭后所有自动节奏型分析返回无识别结果，和弦轨不显示节奏型；根音／性质变换与区间编辑按实际 MIDI 处理，不借识别结果重建节奏。显式选择节奏型、重新生成和弦或应用和弦进行仍可按指定方案生成。开关不改写工程的 `pattern`、`custom_rhythm` 或 `recognition_disabled`，重新开启后按原有独立设置分析。节奏型合成与 MIDI 播放不依赖此识别偏好。
+旧版 0.57 使用本机偏好 `rhythm_recognition` 控制伴奏节奏型推断。当前的和弦块直接编辑和播放实际 MIDI 音符；显式应用伴奏预设或重新生成和弦时，才按所选设置写入新音符。
 
 小节右键的“段落标识”写入 `measures[].section`。从 0.60.7 起，旧 `link` 标识读取为 `interlude`，保留小节位置和编号。YuE2 兼容 ABC 使用 `% interlude`。“跳转小节”按小节顺序列出现有标识与小节号，仅定位和浏览。导航器用无文字边界线显示这些小节起点，原时间轴仍显示标识文字。
 
-Since 0.57, the local boolean preference `rhythm_recognition` defaults to true. Turning it off bypasses every automatic rhythm analysis and hides pattern labels in chord lanes. Root/quality and region edits use performed MIDI rather than inferred patterns. Explicit pattern application, chord regeneration and progression generation remain available. The switch preserves project pattern and per-chord recognition flags; playback and synthesis do not depend on recognition. Bar context menus list marked sections in time order for navigation; navigators show their boundaries without text.
+Version 0.57 used the local preference `rhythm_recognition` for pattern detection. Current chord blocks store performed MIDI. Applying a preset writes a new set of notes. Editing those notes updates the performance without assigning a pattern to the block. Bar context menus list marked sections in time order for navigation; navigators show their boundaries without text.
 
 框选、剪贴板、停靠、滚动位置与静音属于会话状态。直接复制保留实际音高；其他变换使用调内级数，含调外源音时拒绝。粘贴结果仍存储普通 MIDI 音高。
 
@@ -172,7 +172,7 @@ Since 0.57, the local boolean preference `rhythm_recognition` defaults to true. 
 
 ## 0.27 拍号与节奏型识别
 
-和弦增加可选布尔字段 `bar_aligned`，缺省为 false 以兼容旧工程的相对起点节奏。经拍号修改或按小节生成的和弦设为 true，识别按实际小节相位及 `PATTERN_METERS` 的拍号支持范围进行，不再用与小节相位冲突的相对节奏补匹配。连续持续柱式仍允许跨同拍号小节不重新触发。`custom_rhythm` 的显式锁定优先于动态识别。
+0.27 的旧工程可含 `bar_aligned`。当时该字段表示按小节对齐生成，缺省 false 表示相对和弦起点。它与 `custom_rhythm` 都可能保留在旧数据中；当前和弦块的编辑与播放使用实际音符。
 
 拍号变化先保留／裁切实际 MIDI，完成广播的全部拍号变更后，才按最终拍号边界拆分和弦并重新识别。加长小节在原末尾插入空白；缩短在末尾移除时间；等时长拍号变更不改旋律时间。schema 为 6，旧工程缺省字段由数据类补齐。
 
@@ -189,17 +189,17 @@ Since 0.57, the local boolean preference `rhythm_recognition` defaults to true. 
 
 ## 0.21 小节节奏相位
 
-工程版本仍为 v5。旧 `notes: null` 保留按和弦起点计算的演奏，打开工程不会重写 MIDI。新建、重新应用节奏型，以及已识别名称和节奏型的和弦移动／伸缩时，按每小节实际长度生成完整节奏，再裁取和弦区间，保存为相对起点的显式 `notes`。每小节重置节奏相位，包括持续柱式的小节起点；截断起点会重新触发仍在发声的音。`pattern` 保留识别提示，允许短片段与无音符的反拍片段维持已知名称和节奏。识别比较小节相位及旧相位，不改数据。
+0.21 的 v5 工程用 `notes: null` 表示按和弦起点生成；另可按小节生成完整节奏、裁取区间并保存为显式 `notes`。旧 `pattern` 字段曾提供识别提示。当前移动和弦会平移实际音符，缩短边缘会裁切，延长区间会留出空白。
 
 重新生成采用和弦默认配器、gate 与 velocity，逐音属性与 ID 重建；自定义节奏型平移或裁切时保留存续音符属性。根音半音移动与调内移动都将 `bass` 恢复为 null；右键替换低音是即时事件修改，不增加持久转位选项。
 
 ## 0.22 自定义节奏型锁定
 
-和弦增加可选布尔字段 `custom_rhythm`，缺省为 false；仍使用 v5 容器。勾选时将生成式音符实体化，识别器始终返回自定义，移动只平移、伸缩只裁切。取消勾选不改音符。固定半音／八度移动设置该字段，应用内置节奏型清除它。复制和拆分继承；合并时任一来源锁定则保留锁定。试听方式与菜单选择状态不写入工程。
+0.22 的 v5 容器引入可选布尔字段 `custom_rhythm`，缺省 false。旧版用它锁定手工编辑的演奏音符；当前和弦块直接保存和编辑 MIDI。试听方式与菜单选择状态不写入工程。
 
 ## 0.23 显示偏好与覆盖编辑
 
-工程容器仍为 v5。和弦节奏表示和弦变化的频率，由各和弦区间起止体现；`pattern` 与 `custom_rhythm` 描述伴奏节奏型。不要将两者混为同一属性。
+在 v5 中，和弦变化的频率由各区间起止决定。`pattern` 与 `custom_rhythm` 是当时的伴奏设置，供读取旧工程使用。
 
 `preferences.json` 增加 `roll_coloring`：`melody` 和 `harmony` 各含布尔值 `scale`、`match`，默认均为 true。`match` 在旋律卷帘指和弦音匹配，在和弦卷帘指旋律音匹配。只影响卷帘绘制，不写入工程。独立窗口和主窗口的音量共同编辑工程 `volumes`，静音与绑定和弦轨显隐属于会话状态。
 
@@ -222,7 +222,7 @@ Since 0.57, the local boolean preference `rhythm_recognition` defaults to true. 
 
 schema 仍为 6。新增 `mM7`（0、3、7、11 半音），`add2`（0、2、4、7）替代 `add9`。读取旧 add9 时改名为 add2；显式音符原样保留，0.39 将旧生成型按原配器物化；0.40 起，旧生成型直接保留 notes=null，使用 add2 默认密集排列（显式 MIDI 仍原样保留）。进行配方中的 add9、菜单顺序中的 add9 均迁移为 add2；小大七的罗马数字为 iM7，也接受 ImM7。
 
-本机偏好新增 `chord_edit_options`：root、quality、bass、pattern、gate（5–100 整数百分比）、velocity、octave、regenerate。不包含起点、时长、事件 ID 或实际音符；只在成功确认编辑后更新，取消或失败保留上次值。新对话框按当前和弦起点的拍号校验节奏型，不支持的生成型回退 block。此偏好不属于撤销历史或工程音乐数据。
+0.39 的本机偏好 `chord_edit_options` 曾保存 root、quality、bass、pattern、gate、velocity、octave 和 regenerate。当前快捷编辑的生成设置使用 `bass_rhythm`、`chord_rhythm` 以及 `bass_start`、`chord_start` 表示两个声部的节奏和音域起点；成功确认后可记住设置供下一次使用。保存的是本机操作偏好，工程本身保存实际音符。
 
 
 ## 0.40 密集 add2 与拍号相关的底五交替
@@ -383,11 +383,11 @@ Project schema 6, preference schema 1 and sound ABI 1 remain unchanged. Batch ed
 
 ## 0.56 识别开关、显示标记及创建偏好 / Recognition and creation preferences
 
-工程保持 schema 6。`Chord.recognition_disabled` 与 `Chord.marked` 是默认 `false` 的增量布尔字段。禁用和弦识别先实体化原音符，再跳过和弦与节奏型识别；`custom_rhythm` 仍独立保存，单独启用不影响和弦识别。手工标记使用现有 `root`、`quality`、`bass`，并设置两个新字段及 `recognized=true`，影响名称与罗马符号；0.56.3 起也为旋律卷帘的和弦匹配染色与弦内音高亮提供音级，不生成或替换 MIDI 音符。恢复识别先移除标记，再从实际 MIDI 重新推断；原独立节奏型禁用偏好仍有效。标记支持撤销、复制、分割与保存。MIDI 导出的演奏事件不变，和弦文字元事件可反映新标识。
+工程保持 schema 6。`Chord.recognition_disabled` 与 `Chord.marked` 是默认 `false` 的增量布尔字段。禁用和弦名称识别时先实体化原音符，再停止自动更新名称。手工标记使用现有 `root`、`quality`、`bass`，并设置两个新字段及 `recognized=true`，影响名称与罗马符号；0.56.3 起也为旋律卷帘的和弦匹配染色与弦内音高亮提供音级，不生成或替换 MIDI 音符。恢复识别先移除标记，再从实际 MIDI 推断和弦名称。标记支持撤销、复制、分割与保存。MIDI 导出的演奏事件不变，和弦文字元事件可反映新标识。
 
 偏好新增 `default_velocities: {melody:92, harmony:72}`，仅接受 1–127 整数。旋律卷帘新建音符读取 melody；0.56.2 起，和弦卷帘按新音符起点所在和弦块读取 `Chord.velocity`，没有和弦块时回退 harmony。编辑和弦每次读取 harmony 默认值，忽略旧 `chord_edit_options.velocity`。保留音符的编辑不重写实际音符力度。`quick_chord_qualities` 保存勾选的性质代码及顺序，允许空数组；旧 `chord_order` 迁移为原常用性质的顺序。完整性质与数字关系始终可在设置预览，与快捷列表选择无关。
 
-Project schema 6 and preferences schema 1 remain compatible through additive fields. A manual mark materializes existing notes before changing symbol fields; performed note events retain their IDs, pitches, timing and velocities. Disabling chord recognition also blocks pattern recognition, while `custom_rhythm` independently blocks only patterns. Resuming recognition removes the manual mark and derives a fresh symbol from actual MIDI. Default velocities and selected, ordered quick qualities are user preferences; the complete quality reference remains available in Settings.
+Project schema 6 and preferences schema 1 remain compatible through additive fields. A manual mark materializes existing notes before changing symbol fields; performed note events retain their IDs, pitches, timing and velocities. Disabling chord recognition stops automatic updates to the chord name. Resuming recognition removes the manual mark and derives a fresh symbol from actual MIDI. Default velocities and selected, ordered quick qualities are user preferences; the complete quality reference remains available in Settings.
 
 PyChord 1.4.2 的 104 个原生性质／同义名称，加上保留的紧密 `add2`，共 105 项。`add9` 新建时使用 1 3 5 9 并正常往返；旧工程的和弦条目同时缺少两个新识别字段时，仍按旧版含义迁移 `add9` 为 `add2`，实际音符保持。省五性质的底五交替在缺少五音时重复原低音，不增加和弦外的自然五音；同时存在 b9、#9 的性质保留两个声部。
 

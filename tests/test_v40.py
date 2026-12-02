@@ -7,14 +7,17 @@ from PySide6.QtCore import Qt,QPoint
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication,QLineEdit,QMenu
 from lingfeng.ui.main_window import MainWindow
-from lingfeng.music.model import Project, Chord, Note, Context, Measure, PPQ, QUALITIES
-from lingfeng.music.rhythm import ALTERNATING, Rhythm, regenerate, analyze, analyze_performed, supports
+from lingfeng.music.model import Project, Chord, Note, Context, Measure, PPQ, QUALITIES, PATTERNS
+from lingfeng.music.rhythm import ALTERNATING, Rhythm, regenerate, analyze, supports
 from lingfeng.music.chord_operations import change_chords, can_apply_pattern
 from lingfeng.ui.dialogs import ChordDialog
 from lingfeng.ui.keybindings import load_bindings, validate
 from lingfeng.music.progressions import resolve, apply
 from lingfeng.audio.midi import export_midi
 from lingfeng.music.meter import moved_chord, rescan_chord
+from lingfeng.platform.i18n import tr
+from lingfeng.ui.piano_roll import PianoRoll
+from tests.music_reference import bar_events
 from tests.menu_helpers import walk_actions
 
 APP=QApplication.instance() or QApplication([])
@@ -54,13 +57,15 @@ class Add2Tests(unittest.TestCase):
         data['chords'][0]['notes']=[vars(Note(0,3840,p)) for p in (36,48,52,55,62)]
         c=Project.from_dict(data).chords[0];self.assertEqual([n.pitch for n in c.notes],[36,48,52,55,62])
 
-    def test_reapplying_quality_or_pattern_and_dialog_remove_old_voicing(self):
-        for action in ('quality:add2','pattern:block','dialog'):
+    def test_reapplying_quality_preserves_notes_and_explicit_generation_revoices(self):
+        for action, pitches in (('quality:add2',[36,48,52,55,62]),
+                                ('pattern:block',[36,48,50,52,55]),
+                                ('dialog',[36,60,62,64,67])):
             p=project();c=Chord(0,3840,quality='add2',notes=[Note(0,3840,p) for p in (36,48,52,55,62)]);p.chords=[c]
             if action=='dialog':
                 d=ChordDialog(c,p);p.put_chord(d.value());d.deleteLater()
             else:change_chords(p,{c.id},action)
-            self.assertEqual([n.pitch for n in p.chords[0].render_notes()],[36,48,50,52,55],action)
+            self.assertEqual([n.pitch for n in p.chords[0].render_notes()],pitches,action)
 
 class RhythmTests(unittest.TestCase):
     def test_three_patterns_in_all_even_meters_match_independent_reference(self):
@@ -72,16 +77,17 @@ class RhythmTests(unittest.TestCase):
                         p.put_chord(c);c=p.chords[0]
                         self.assertEqual(events(c),expected(pattern,n,d,2));p.validate()
                         self.assertEqual(analyze(c,p).pattern,pattern)
-                        self.assertEqual(analyze_performed(c,p).pattern,pattern)
+                        self.assertNotIn('pattern',p.to_dict()['chords'][0])
 
     def test_all_qualities_keep_complete_upper_chord_and_recognition(self):
         for quality in QUALITIES:
             for pattern in ALTERNATING:
-                p=project();c=Chord(0,3840,48,quality,pattern=pattern);p.put_chord(c);c=p.chords[0]
+                p=project();template=Chord(0,3840,48,quality,pattern=pattern)
+                p.put_chord(template);c=p.chords[0]
                 rescan_chord(p,c);self.assertTrue(c.recognized,(quality,pattern));self.assertEqual(c.quality,quality)
                 expected_upper=set(c.pitches[1:]);onset=480 if pattern=='alternating_offbeat' else 0
                 self.assertEqual({n.pitch for n in c.notes if n.start==onset and n.pitch>=48},expected_upper)
-                self.assertEqual(analyze(c,p).pattern,pattern)
+                self.assertEqual(events(c),bar_events(template,p,0,3840),(quality,pattern))
 
     def test_regeneration_resets_each_bar_and_crops_from_real_phase(self):
         p=project(4,8)
@@ -94,17 +100,19 @@ class RhythmTests(unittest.TestCase):
                 if left<right:reference.append((left,right-left,pitch,v))
             self.assertEqual(events(actual),sorted(reference));self.assertEqual(analyze(actual,p).pattern,pattern)
 
-    def test_odd_meters_disabled_in_menu_metadata_and_dialog(self):
+    def test_odd_meters_disabled_in_pattern_menu_and_command(self):
         for n,d in ((3,4),(3,8),(5,2),(7,16)):
             p=project(n,d);c=Chord(0,p.end);p.chords=[c]
-            dialog=ChordDialog(c,p)
+            roll=PianoRoll(p)
+            menu=roll.lane.context_menu(QPoint(round(roll.lane.x_at(100)),18))
+            actions={action.text():action for action in menu.pattern_menu.actions()}
             for pattern in ALTERNATING:
                 self.assertFalse(supports(pattern,p,0));self.assertFalse(can_apply_pattern(p,[c],pattern))
-                self.assertFalse(dialog.pattern.model().item(dialog.pattern.findData(pattern)).isEnabled())
+                self.assertFalse(actions[tr(PATTERNS[pattern])].isEnabled())
                 before=p.to_dict()
                 with self.assertRaises(ValueError):change_chords(p,{c.id},'pattern:'+pattern)
                 self.assertEqual(p.to_dict(),before)
-            dialog.deleteLater()
+            menu.deleteLater();roll.deleteLater()
 
     def test_equal_length_different_denominators_have_different_bass_pulses(self):
         p=project(2,4);q=project(4,8)
@@ -121,7 +129,7 @@ class RhythmTests(unittest.TestCase):
             self.assertEqual(analyze(c,p).pattern,pattern)
             change_chords(p,{c.id},'root:5');self.assertEqual(analyze(c,p).pattern,pattern)
             moved=moved_chord(p,c,1920);self.assertEqual(analyze(moved,p).pattern,pattern)
-            apply(p,c.id,'ImM7',keep_rhythm=True);self.assertEqual(analyze(p.chords[0],p).pattern,pattern)
+            apply(p,c.id,'ImM7',pattern=pattern);self.assertEqual(analyze(p.chords[0],p).pattern,pattern)
             self.assertEqual(events(Project.from_dict(p.to_dict()).chords[0]),events(p.chords[0]))
             with tempfile.TemporaryDirectory(dir='tmp') as folder:
                 from lingfeng.audio.midi_import import read_midi

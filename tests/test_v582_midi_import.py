@@ -63,7 +63,7 @@ class MidiFragmentTests(unittest.TestCase):
         self.assertEqual([(n.start, n.pitch, n.velocity) for n in project.instrument_notes], [(319, 70, 91)])
         self.assertEqual([(n.start, n.duration, n.pitch) for n in project.harmony_notes()],
                          [(2500, 600, pitch) for pitch in (48, 52, 55)])
-        self.assertEqual([chord.name for chord in project.chords], ['C', 'C'])
+        self.assertEqual([chord.name for chord in project.chords], ['C/?', 'C/?'])
 
     def test_uses_destination_meter_and_ignores_unmapped_notes(self):
         data = source()

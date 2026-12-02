@@ -57,10 +57,66 @@ def quality_voicing(chord,value,pitches):
     return tuple(sorted(set(result)))
 
 
+def chord_edit_state(chord, project=None):
+    """Return the performed symbol and a voicing only if its scanned bass occurs above."""
+    from lingfeng.music.recognition import recognize_block
+    from lingfeng.platform.chord_preferences import chord_scan_ranges
+    if chord.marked or chord.recognition_disabled or not chord.recognized:
+        return None, ()
+    pitches = {note.pitch for note in chord.render_notes()}
+    context = project.context_at(chord.start) if project is not None else None
+    preferred = (chord.root % 12, chord.quality)
+    matches = recognize_block(pitches, preferred, context=context, flat=chord.flat)
+    if not matches:
+        return None, ()
+    symbol = next((c for c in matches if (c.root, c.quality) == preferred), matches[0])
+    if symbol.bass_unknown:
+        return symbol, ()
+    bass_pc = symbol.root if symbol.bass is None else symbol.bass
+    bass_low, bass_high, upper_low, upper_high = chord_scan_ranges()
+    if not any(upper_low <= pitch <= upper_high and pitch % 12 == bass_pc for pitch in pitches):
+        return symbol, ()
+    bass = min(pitch for pitch in pitches if bass_low <= pitch <= bass_high and pitch % 12 == bass_pc)
+    return symbol, tuple(sorted(pitch for pitch in pitches if pitch >= bass))
+
+
+def can_edit_chord_symbol(chord, project=None):
+    symbol, _ = chord_edit_state(chord, project)
+    return symbol is not None
+
+
+def can_edit_chord_bass(chord, project=None):
+    _, voicing = chord_edit_state(chord, project)
+    return bool(voicing)
+
+
+can_edit_chord_root = can_edit_chord_bass
+
+
+def _use_edit_symbol(chord, symbol):
+    from lingfeng.music.recognition import update_symbol
+    if chord.notes is None and (symbol.root, symbol.quality, symbol.bass) != (chord.root % 12, chord.quality, chord.bass):
+        chord.materialize()
+    update_symbol(chord, [symbol])
+
+
 def change_quality(chord, value, project=None, regenerate_notes=True, chord_start=60):
     """Revoice the played upper attacks without deriving an accompaniment pattern."""
     from lingfeng.platform.chord_preferences import chord_scan_ranges
     if value not in QUALITIES:raise ValueError(tr('无效的和弦性质。'))
+    symbol, bass_voicing = chord_edit_state(chord, project)
+    if symbol is None:return
+    _use_edit_symbol(chord, symbol)
+    if not bass_voicing:
+        from lingfeng.music.block_accompaniment import block_notes
+        chord.quality=value
+        chord.bass=None
+        chord.bass_unknown=False
+        chord.pattern='block'
+        chord.custom_rhythm=chord.bar_aligned=False
+        chord.instrument_symbol_preference=None
+        chord.notes=block_notes(chord,project)
+        return
     if chord.quality==value:return
     chord.materialize()
     old, new = written_intervals(chord.quality), written_intervals(value)
@@ -111,16 +167,13 @@ def change_quality(chord, value, project=None, regenerate_notes=True, chord_star
         chord.notes.append(note)
         latest[note.pitch]=note
     chord.quality=value
-    if regenerate_notes and basses and chord.bass is not None:
-        replace_bass(chord,chord.root%12,project)
+    if regenerate_notes and bass_voicing and chord.bass is not None:
+        _replace_bass_voice(chord,chord.root%12,bass_voicing)
 
 
-def replace_bass(chord,bass,project=None,voicing=None):
-    """Replace only the bass voice; a menu action, never a voicing lock."""
-    if bass not in range(12):raise ValueError(tr('无效的低音。'))
+def _replace_bass_voice(chord,bass,pitches):
     if bass!=(chord.root%12 if chord.bass is None else chord.bass%12):chord.materialize()
-    if chord.notes:
-        pitches=voicing or sorted({n.pitch for n in chord.notes})
+    if chord.notes and pitches:
         lowest=min(pitches)
         upper=min((p for p in pitches if p>lowest),default=109)
         target=lowest-lowest%12+bass
@@ -131,22 +184,41 @@ def replace_bass(chord,bass,project=None,voicing=None):
     chord.bass=None if bass==chord.root%12 else bass
 
 
-def invert_chord(chord,index,project=None,voicing=None):
-    tones=QUALITIES[chord.quality]
+def replace_bass(chord,bass,project=None):
+    """Replace the scanned bass only when its pitch class also sounds in the upper register."""
+    if bass not in range(12):raise ValueError(tr('无效的低音。'))
+    symbol, voicing = chord_edit_state(chord, project)
+    if not voicing:return
+    _use_edit_symbol(chord, symbol)
+    _replace_bass_voice(chord,bass,voicing)
+
+
+def invert_chord(chord,index,project=None):
+    symbol, voicing = chord_edit_state(chord, project)
+    if not voicing:return
+    tones=QUALITIES[symbol.quality]
     if not 0<=index<len(tones):raise ValueError(tr('无效的和弦转位。'))
-    replace_bass(chord,(chord.root+tones[index])%12,project,voicing)
+    _use_edit_symbol(chord, symbol)
+    _replace_bass_voice(chord,(chord.root+tones[index])%12,voicing)
 
 
 def change_root(chord,target,project=None,regenerate_notes=True):
-    """Match the root shortcut/menu: preserve quality, replace the bass by root."""
+    """Transpose the performance; reset a separately editable bass to root position."""
     if target not in range(12):raise ValueError(tr('无效的和弦根音。'))
+    symbol, voicing = chord_edit_state(chord, project)
+    if not voicing:return
+    _change_root(chord,target,symbol,voicing)
+
+
+def _change_root(chord,target,symbol,voicing):
+    _use_edit_symbol(chord, symbol)
     if target!=chord.root%12 or chord.bass not in (None,chord.root%12):chord.materialize()
-    voicing=sorted({n.pitch for n in chord.render_notes()})
     delta=target-chord.root%12
     if chord.notes is not None:
         for note in chord.notes:note.pitch+=delta
     if delta:chord.root_accidental=None
-    chord.root=48+target;invert_chord(chord,0,project,[p+delta for p in voicing])
+    chord.root=48+target
+    _replace_bass_voice(chord,target,[p+delta for p in voicing])
 
 
 def chord_contexts(project,chord,*,roll=False):
@@ -371,6 +443,10 @@ def diatonic_chord(chord,context,steps,project=None):
     """Move within the local scale, adapt quality and replace bass by the new root."""
     from lingfeng.music.model import MODES
     from lingfeng.music.note_operations import scale_index, scale_pitch
+    symbol, voicing = chord_edit_state(chord, project)
+    if not voicing:raise ValueError(tr('调内移动要求和弦属性可识别，且全部和弦音都在当前调式内。'))
+    chord=copy.deepcopy(chord)
+    _use_edit_symbol(chord, symbol)
     pitches=chord.pitches if chord.notes is None else [n.pitch for n in chord.notes]
     tones=[chord.root+i for i in QUALITIES[chord.quality]]
     if chord.recognition_disabled or not chord.recognized or any((p-context.tonic)%12 not in MODES[context.mode] for p in [*tones,*pitches]):
@@ -379,14 +455,13 @@ def diatonic_chord(chord,context,steps,project=None):
     root=move(chord.root);intervals={(move(chord.root+i)-root)%12 for i in QUALITIES[chord.quality]}
     quality=next((q for q,t in QUALITIES.items() if {i%12 for i in t}==intervals),None)
     if quality is None:raise ValueError(tr('移动后的和弦性质暂不支持识别。'))
-    result=copy.deepcopy(chord)
+    result=chord
     if steps or chord.bass not in (None,chord.root%12):result.materialize()
-    voicing=sorted({n.pitch for n in chord.render_notes()})
     if result.notes is not None:
         for n in result.notes:n.pitch=move(n.pitch)
     if root%12!=chord.root%12:result.root_accidental=None
     result.root=48+root%12;result.quality=quality
-    invert_chord(result,0,project,[move(p) for p in voicing])
+    _replace_bass_voice(result,root%12,[move(p) for p in voicing])
     if any(not 21<=n.pitch<=108 for n in result.render_notes()):raise ValueError(tr('变换后的音符超出 88 键范围。'))
     return result
 
@@ -546,10 +621,14 @@ def change_chords(project, ids, command, *, generation=None):
         replacements={c.id:diatonic_chord(c,project.context_at(c.start),int(command.split(':')[1]),project) for c in selected}
         project.chords=[replacements.get(c.id,c) for c in project.chords];return
     if command.startswith('root_step:'):
-        if not selected or any(not c.recognized or c.recognition_disabled for c in selected):raise ValueError(tr('更换根音要求所选和弦属性均可识别。'))
+        if not selected:raise ValueError(tr('更换根音要求所选和弦属性均可识别。'))
         replacements={}
+        step=int(command.split(':')[1])
         for c in selected:
-            result=copy.deepcopy(c);change_root(result,(c.root+int(command.split(':')[1]))%12,project)
+            symbol, voicing = chord_edit_state(c,project)
+            if not voicing:raise ValueError(tr('更换根音要求所选和弦属性均可识别。'))
+            result=copy.deepcopy(c)
+            _change_root(result,(symbol.root+step)%12,symbol,voicing)
             if any(not 21<=n.pitch<=108 for n in result.render_notes()):raise ValueError(tr('变换后的音符超出 88 键范围。'))
             replacements[c.id]=result
         project.chords=[replacements.get(c.id,c) for c in project.chords];return
@@ -557,7 +636,8 @@ def change_chords(project, ids, command, *, generation=None):
         delta=int(command.split(':')[1])
         if any(not 21<=n.pitch+delta<=108 for c in selected for n in c.render_notes()):raise ValueError('移调后的音符超出 88 键范围。')
         for c in selected:
-            c.materialize();c.custom_rhythm=True
+            c.materialize()
+            c.pattern='block';c.bar_aligned=False;c.custom_rhythm=False
             for n in c.notes:n.pitch+=delta
             if not c.marked:
                 if delta%12:c.root_accidental=None
@@ -566,7 +646,6 @@ def change_chords(project, ids, command, *, generation=None):
         return
     if len(selected)!=1:return
     c=selected[0]
-    if c.recognition_disabled or not c.recognized:return
     kind,value=command.split(':',1)
     if kind=='quality':change_quality(c,value,project,chord_start=(generation or {}).get('chord_start',60))
     elif kind=='root':

@@ -2,7 +2,7 @@
 import copy,os,re,unittest
 from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
-from PySide6.QtCore import Qt,QPoint,QPointF
+from PySide6.QtCore import Qt,QPoint,QPointF,QElapsedTimer
 from PySide6.QtGui import QImage,QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication,QDialog
@@ -104,10 +104,12 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(view.indexAt(QPoint(10,row_y)),index)
         d.preset.hidePopup()
         d.preset.setCurrentIndex(long_index)
-        QTest.qWait(20)
+        preview_bar=d.scroll.verticalScrollBar()
+        timer=QElapsedTimer();timer.start()
+        while not preview_bar.isVisible() and timer.elapsed()<3000:
+            QTest.qWait(20)
         self.assertEqual(d.height(),height)
         self.assertEqual(d.value()['text'],long_sequence)
-        preview_bar=d.scroll.verticalScrollBar()
         self.assertTrue(preview_bar.isVisible())
         self.assertGreater(preview_bar.maximum(),0)
         footer=d.buttons.geometry()

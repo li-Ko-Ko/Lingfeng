@@ -21,7 +21,7 @@ class AbcInterchangeTests(unittest.TestCase):
     def test_parenthesized_chords_preserve_written_extensions(self):
         project = imported('X:1\nL:1/4\nK:none\n"A7(#9,b13)"C "Gm7(11)"D "A7(b13, #9)/E"E2|]')
         self.assertEqual([(c.quality, c.bass) for c in project.chords],
-                         [('7#9b13', None), ('m7add11', None), ('7#9b13', 4)])
+                         [('7(#9,b13)', None), ('m7(11)', None), ('7#9b13', 4)])
         self.assertEqual([n - project.chords[0].root for n in project.chords[0].pitches],
                          [-12, 0, 4, 7, 10, 15, 20])
         self.assertEqual([n - project.chords[1].root for n in project.chords[1].pitches],
@@ -30,7 +30,7 @@ class AbcInterchangeTests(unittest.TestCase):
     def test_parenthesized_ninths_preserve_quality_and_slash_bass(self):
         project = imported('X:1\nL:1/4\nK:none\n"F#maj7(9)"C "CM7(9)"D "G7(9)/B"E "Dm7(9)"F|')
         self.assertEqual([(chord.name, chord.start) for chord in project.chords],
-                         [('F#maj9', 0), ('Cmaj9', 960), ('G9/B', 1920), ('Dm9', 2880)])
+                         [('F#maj9', 0), ('CM7(9)', 960), ('G7(9)/B', 1920), ('Dm7(9)', 2880)])
 
     def test_standard_lyrics_space_syllables_and_leave_rap_slots_blank(self):
         project = Project(
