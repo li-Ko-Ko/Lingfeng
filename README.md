@@ -1,107 +1,118 @@
 # 伶风 Lingfeng
 
-**把写歌的 MIDI 工程变成可以排练的简谱。** 在 Windows 上写人声与乐器旋律，为每段和声配低音、和弦和鼓，再给两条旋律分别填词。用同一份工程导出简谱 PDF 给演唱者，把分轨 MIDI 交给编曲者继续制作。
+**用耳朵学和声，用简谱写自己的歌。** 伶风是一款面向流行音乐学习与创作的 Windows 轻量音序器。你可以从示例里挑一句，边听边看旋律与和弦是怎么配合的。也可以从自己哼出的几颗音开始，试和弦、配鼓点、填上歌词。在钢琴卷帘里改过的乐句，切到简谱就能照着唱。
 
-**Turn a MIDI song into a numbered score for rehearsal.** Write a vocal line and an instrumental part, arrange bass, chords and drums, and fit lyrics to either melody. From the same Windows project, give the singer a jianpu PDF and the producer a set of MIDI tracks.
+**Learn harmony by ear and write your own pop songs.** Lingfeng is a lightweight Windows sequencer that pairs a piano roll with numbered notation (*jianpu*). Explore how a melody fits its chords, or start with a tune of your own. Add a bass line, a drum part and lyrics, then sing from the same notes you just edited.
 
-[**下载伶风 0.72.2 · Windows x64 ZIP / Download portable ZIP**](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.72.2/Lingfeng-0.72.2-Windows-x64.zip) · [SHA-256](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.72.2/Lingfeng-0.72.2-Windows-x64.zip.sha256) · [发行说明 / Release notes](https://github.com/li-Ko-Ko/Lingfeng/releases/tag/v0.72.2)
+[**下载伶风 0.72.2 · Windows x64 免安装版 / Download portable ZIP**](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.72.2/Lingfeng-0.72.2-Windows-x64.zip) · [SHA-256](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.72.2/Lingfeng-0.72.2-Windows-x64.zip.sha256) · [发行说明 / Release notes](https://github.com/li-Ko-Ko/Lingfeng/releases/tag/v0.72.2)
 
-完整解压 ZIP，打开 `Lingfeng` 文件夹并双击 `Lingfeng.exe`。免安装版自带六组音源，可直接打开空白工程。「帮助 → 载入演示练习」会打开《山色与回声》。
+完整解压，双击 `Lingfeng/Lingfeng.exe`。软件自带六组音源，打开就是空白工程。想先听一首歌，可以在「帮助 → 载入演示练习」打开《山色与回声》。
 
-Extract the whole ZIP, open the `Lingfeng` folder and run `Lingfeng.exe`. The portable app includes six sound packs and opens a blank song. Choose **Help → Load demo** to explore the built-in arrangement shown below.
+Extract the ZIP and run `Lingfeng/Lingfeng.exe`. Six sound packs are included for offline playback. Start writing in the blank project, or choose **Help → Load demo** to explore the song pictured below.
 
-[创作 / Compose](#compose) · [制谱 / Score](#score) · [导出 / Export](#export) · [源码 / Source](#source) · [操作手册 / User guide](docs/HELP.md)
+[跟着示例学 / Learn](#learn) · [写一段自己的歌 / Compose](#compose) · [填词与排练 / Sing](#score) · [分享作品 / Share](#export) · [操作手册 / User guide](docs/HELP.md) · [从源码运行 / Source](#source)
+
+<a id="learn"></a>
+
+## 从两小节听懂旋律与和弦 / Hear how a melody fits its chords
+
+![《山色与回声》的编曲界面，旋律音符和下方的和弦、鼓点按小节对齐 / The demo’s melody, chords and drums aligned by bar](docs/screenshots/arrangement-0.72.2.png)
+
+1. **先听旋律。** 在时间轴下半部的时间尺上点到句首，从这里拖出两小节，再按播放。先静音和弦轨，跟着哼一遍，再打开和弦轨，听同一条旋律加上伴奏的感觉。
+2. **找到落点。** 把鼠标移到旋律下方的一个和弦块，卷帘会亮出这段里的和弦音。看看乐句最后一个音落在哪一行，再把它移到邻近的音，听过后按 `Ctrl+Z` 比较原句。
+3. **换成简谱唱一次。** 在「制谱」中对照旋律数字、和弦级数与歌词。在「谱面选项」勾选「圈出和弦音」，在谱上找到刚才听过的落点。
+
+Click the lower half of the time ruler at the start of a phrase, then drag out a two-bar loop. Hum the melody with the chord track muted and bring the harmony back. Hover over a chord to highlight its tones in the roll. Move the last melody note, listen, and undo to compare. In **Score → Score options**, select **Circle chord tones** to find the same notes in jianpu. [循环选区 / Loop a phrase](docs/HELP.md#topic-2-4) · [圈出和弦音 / Circle chord tones](docs/HELP.md#topic-5-2)
+
+![《山色与回声》的立体简谱，旋律数字、和弦标记和歌词可对照阅读 / The demo in numbered notation with chord symbols and lyrics](docs/screenshots/score-0.72.2.png)
+
+**伶风作为音序器的特色**在于可以从三个角度读同一句音乐。和弦级数告诉你它在调里的位置，卷帘显示低音和上方声部究竟怎么弹，简谱让你对着歌词唱出来。比如看到 Dm/F，可以打开和弦卷帘找到低音 F，右键「试听和弦」听它在这段里实际怎么弹，再回到旋律听两者怎样衔接。
+
+A distinctive part of Lingfeng is how you can read the same phrase as harmony, performance and song. The Roman numeral tells you where the chord sits in the key. The roll shows how it is voiced and timed. For Dm/F, find the F in the bass, use the chord’s context menu to hear the played notes, then sing the melody over it from the score. [低音与转位 / Bass and inversion](docs/HELP.md#topic-4-5)
 
 <a id="compose"></a>
 
-## 从旋律写到伴奏 / From melody to arrangement
+## 从一句旋律写出一段歌 / Build a song from one phrase
 
-![0.72.2 编曲界面，旋律卷帘与下方和弦、节奏轨 / Melody roll with chord and rhythm lanes in Lingfeng 0.72.2](docs/screenshots/arrangement-0.72.2.png)
+**先记下你哼的那句。** 用鼠标在卷帘上画音符，或用 MIDI 键盘逐步录入、实时弹奏。已经弹好的 MIDI 可以直接拖入，选好轨道和插入小节，保留原来的时点或吸附到网格。人声和乐器各有一条旋律，可以边听主唱，边为句尾写一句乐器回应。
 
-**从 MIDI 开始。** 将一个 MIDI 文件拖到窗口，把所需轨道映射到人声、乐器与和弦，选择插入小节，并决定保留原始时点还是量化到普通或三连音网格。也可以用鼠标或 MIDI 键盘直接写音符。上图的旋律、和弦与鼓点共用一条小节时间轴，两个旋律卷帘可以并排或悬浮编辑。
+Enter a tune with the mouse, step through it on a MIDI keyboard, or record your playing live. You can also drop in a MIDI file, choose its tracks and insertion bar, and keep or quantize the timing. The separate vocal and instrumental rolls let you write a response to the singer’s last line. [音符录入示例 / Note-entry project](examples/lingfeng-input.lfs) · [MIDI 键盘 / MIDI keyboard](docs/HELP.md#topic-3-7) · [导入 MIDI / Import MIDI](docs/HELP.md#topic-8-1)
 
-**Start with MIDI.** Drop a MIDI file onto the window, map its parts to the vocal, instrumental and chord rolls, and choose the insertion bar. Keep the original timing or quantize to a straight or triplet grid. You can also enter notes with the mouse or a MIDI keyboard. The melody, chord changes and drum hits share bar positions, and each melody roll can open in its own window. [MIDI 导入 / Import MIDI](docs/HELP.md#topic-8-1) · [输入示例 / Note-entry project](examples/lingfeng-input.lfs)
+### 给同一句试两种伴奏 / Try two backings under one melody
 
-**熟悉其他音序器？** Ableton Live 以 clip 组织素材，可在 Session 中触发组合，再在 Arrangement 时间轴编排。Cubase 可用 Chord Pads 尝试和声、用 Chord Track 安排进行，并在 Score Editor 中制谱。伶风从一首歌的小节、调性和两条旋律出发。每个和弦区间既能在谱上写成级数与名称，又能在卷帘中展开成可逐音编辑的伴奏。对需要同时准备排练谱和制作素材的作者，这样可以在同一处核对唱词、和声变化与实际发音。
-
-**Coming from another sequencer?** In Ableton Live you can launch clips in Session and lay them out on the Arrangement timeline. Cubase offers Chord Pads for trying harmonies, a Chord Track for progressions and a Score Editor for notation. Lingfeng starts from a song’s bars, key and two melody parts. A chord region can carry a Roman numeral and a chord symbol on the page as well as editable accompaniment notes in the roll. You can check where a lyric lands, where the harmony changes and what the accompanist actually plays in one project. [Ableton Live Concepts](https://www.ableton.com/en/manual/live-concepts/#arrangement-and-session) · [Cubase 功能对照 / Cubase feature comparison](https://www.steinberg.net/cubase/compare-editions/) · [伶风的和弦区间 / Lingfeng chord regions](docs/HELP.md#topic-4-1)
-
-### 低音与和弦分开写 / Give the bass and chords different rhythms
-
-![编辑 F 大和弦，强拍低音与反拍和弦 / Editing F major with strong-beat bass and offbeat chords](docs/screenshots/accompaniment-0.72.2.png)
-
-在这个 F 大和弦上，低音落在强拍，上方和弦在反拍应答。在「编辑和弦」中分别选择两组声部的节奏与起始音，生成后即可在卷帘中逐音修改。每个预设写入实际 MIDI。随后移动、裁剪或移调和弦块时，程序保留这些演奏细节，不再追踪节奏型。
-
-Here the bass plays on the strong beats and the F major chord answers on the offbeats. Choose a rhythm and starting register for each part in **Edit chord**, then edit individual MIDI notes. After applying a preset, moving a region moves its notes and trimming it crops them to the new boundary.
-
-**哪些和弦可以局部替换？ / Which chord edits are available?**
-
-| 实际演奏 / Played notes | 可以怎样改 / Available edits |
+| 为旋律找和声 / Find a progression | 为段落找律动 / Choose a groove |
 | --- | --- |
-| 低音 F，上方 D–F–A。两个声部都出现了 F，识别为 Dm/F。 / F bass with D–F–A above. The bass pitch class also occurs in the upper voices. | 可改根音、性质、低音或转位。 / Change the root, quality, bass or inversion. |
-| 只有上方 C–E–G，显示 C/?。或低音 D、上方 F–A，两区合并可得到 Dm 候选，但上方没有 D。 / C–E–G without a bass gives C/?. A D bass under F–A can yield a Dm candidate from the combined notes. | 仅可替换性质。按当前识别名称的根音重建完整原位和弦，替换块内 MIDI。例如选定 Dm 候选再改为属七，生成带 D 低音的 D7。 / Change the quality to replace the region’s MIDI with a standard root-position chord. With Dm selected, choosing a dominant seventh generates D7 with a D bass. |
-| 没有可识别的和弦名。 / No chord name can be recognized. | 可手动编辑 MIDI 或重新生成整块。四项局部替换均禁用。 / Edit individual notes or regenerate the whole region. All four local replacements are disabled. |
+| [![和弦进行库中的 Gentle，级数为 I–IV–I–V / The Gentle progression in the library](docs/screenshots/progressions-0.72.2.png)](docs/screenshots/progressions-0.72.2.png) | [![Disco 鼓型里各鼓件的击打位置与力度 / Hits and velocities in the Disco drum preview](docs/screenshots/drum-patterns-0.72.2.png)](docs/screenshots/drum-patterns-0.72.2.png) |
 
-![C/? 的快捷编辑，只有和弦性质可作局部替换 / Only the quality can be replaced locally on C/?](docs/screenshots/quality-only-0.72.2.png)
+从进行库挑一个熟悉的走向。左图的 **Gentle** 是 I–IV–I–V，在 C 大调里就是 C–F–C–G。写一小句，让最后一个音停在 G 和弦上，再把末尾的和弦换成 C，听哪一种更像你想要的句尾。右图的 **Disco** 鼓型可以先在库里试听。把它写进节奏块，再到节奏卷帘逐个移动鼓点、改力度，或在副歌前留一拍空白。
 
-[快捷编辑 / Quick editing](docs/HELP.md#topic-4-2) · [和弦示例 / Chord-editing project](examples/lingfeng-chord-editing.lfs)
+Try **Gentle** from the progression library. In C major its I–IV–I–V becomes C–F–C–G. Hold your last melody note over G, then try C in its place and listen to how the phrase ends. Audition **Disco** in the library and apply it to a rhythm block. In the rhythm roll, adjust individual hits and velocities or leave a beat of silence before the chorus. [段落与进行 / Progressions](docs/HELP.md#topic-4-10) · [编辑鼓点 / Edit drum hits](docs/HELP.md#topic-4-8)
 
-### 为段落选择和声与鼓型 / Choose a progression and a groove
+![F 大和弦的伴奏设置，低音在强拍，上方和弦在反拍 / Strong-beat bass and offbeat upper voices on an F major chord](docs/screenshots/accompaniment-0.72.2.png)
 
-| 和弦进行 / Chord progressions | 鼓型预览 / Drum patterns |
+**同一个和弦也可以弹出不同律动。** 试试图中的 F 大和弦，让低音踩强拍、上方和弦弹反拍。在「编辑和弦」勾选「重新生成和弦」并确认，这两组声部就写成了可逐音编辑的 MIDI。把一个和弦音拖长或把低音提前，就能听到自己写的变化。
+
+Give the bass and upper voices different rhythms on the same F chord. After you confirm **Regenerate chord** in the editor, you can lengthen a chord tone or bring a bass note in early and hear the result. [伴奏节奏 / Accompaniment rhythms](docs/HELP.md#topic-4-3)
+
+<details>
+<summary>读懂 Dm/F 和 C/?，判断哪些音可以替换 / What can I change in Dm/F or C/?</summary>
+
+| 卷帘里实际写了什么 / Notes in the roll | 能怎样改 / What you can change |
 | --- | --- |
-| [![按 Super Simple Chords 来源筛选和弦进行 / Filtering the progression library by Super Simple Chords](docs/screenshots/progressions-0.72.2.png)](docs/screenshots/progressions-0.72.2.png) | [![Disco 鼓型网格预览 / Disco drum pattern in the preview grid](docs/screenshots/drum-patterns-0.72.2.png)](docs/screenshots/drum-patterns-0.72.2.png) |
+| 低音 F，上方 D–F–A，两个声部都有 F。 / F bass under D–F–A. | 识别为 Dm/F。可以替换根音、性质、低音或转位。 / Change the root, quality, bass or inversion. |
+| 上方 C–E–G，低音未知，显示 C/?。或低音 D、上方 F–A，合并才能识别出 Dm，上方没有 D。 / C–E–G with unknown bass, or D bass under F–A with Dm selected from the combined notes. | 局部替换仅开放「性质」。它按识别名称的根音重建标准原位和弦，会替换块内原有的 MIDI 音符。 / Quality replacement rebuilds the region’s MIDI as a standard root-position chord on the selected root. |
+| 两个声部合起来仍无法识别和弦。 / The notes yield no chord name. | 四项局部替换均禁用。可以手动改音，或重新生成整块。 / Edit the notes directly or regenerate the whole region. |
 
-在进行库按来源与拍号筛选。左图选择了 Super Simple Chords，首条 Gentle 以 I–IV–I–V 展开。可按所选主音查看和弦名，再将进行应用到目标区间。鼓型预览显示实际起音的位置与力度，可以先听一个循环，再编写块尾加花。在混音器中单听鼓或低音所在的和弦轨，可检查两者怎样配合。
+![C/? 的快捷编辑框，关闭重新生成后仍可替换和弦性质 / The C/? quick editor allows quality replacement with regeneration unchecked](docs/screenshots/quality-only-0.72.2.png)
 
-Filter progressions by source or meter. The Super Simple Chords selection on the left starts with Gentle, a I–IV–I–V progression. Read its chord names in the selected key, then apply it across the target regions. The drum preview shows the timing and dynamics of the groove. Listen to a cycle, edit its hits or add an ending fill. Solo the drums or the chord track that carries the bass to hear how they fit. [段落与进行 / Sections and progressions](docs/HELP.md#topic-4-10) · [节奏卷帘 / Rhythm roll](docs/HELP.md#topic-4-8)
+[动手试和弦 / Chord-editing project](examples/lingfeng-chord-editing.lfs) · [快捷编辑 / Quick editing](docs/HELP.md#topic-4-2)
 
-### 让拍线跟随乐句 / Group beats to match the phrase
+</details>
 
-![5/8 小节的 3+2 拍组设置 / Editing a 5/8 bar grouped as 3+2](docs/screenshots/beat-groups-0.72.2.png)
+### 数一数乐句里的拍子 / Find the pulse of a phrase
 
-同样是五个八分音符，3+2 与 2+3 的重心不同。在拍号编辑框中写下分组，卷帘与简谱会显示对应的拍线。弱起或中途缩短的小节也能保留实际时长。例如 6/8 乐句前只有一个八分音符的弱起，导出的 MIDI 可先写 1/8，再在第一个完整小节恢复 6/8。
+![5/8 小节按 3+2 分组 / A 5/8 bar grouped as 3+2](docs/screenshots/beat-groups-0.72.2.png)
 
-Five eighth notes can lean into either 3+2 or 2+3. Enter the grouping in the meter editor to see those divisions in both roll and score. Pickups and shortened bars retain their actual length. For example, a one-eighth-note pickup into 6/8 can be written into MIDI as a 1/8 bar followed by 6/8 on the first full downbeat. [小节设置 / Bar settings](docs/HELP.md#topic-3-2) · [谱面拍线 / Score beat groups](docs/HELP.md#topic-6-2)
+试着把五个八分音符数成「一二三、一二」，再数成「一二、一二三」。在 5/8 小节里把拍组从 3+2 换为 2+3，卷帘和简谱的拍线会随之改变。按新分组试写一遍鼓点，再听乐句重心落在哪。
 
-![弱起与第一完整小节在同一时间尺上对齐 / A one-eighth-note pickup before the first full 6/8 bar](docs/screenshots/short-bars-0.72.2.png)
+Count five eighth notes as 3+2 and then as 2+3. Change the grouping in a 5/8 bar to see the guides move in the roll and on the page. Place drum hits at the start of each group and listen to the difference. [拍组设置 / Bar settings](docs/HELP.md#topic-3-2) · [谱面拍线 / Beat guides](docs/HELP.md#topic-6-2)
 
-上图以八分休止开始。旋律在第二小节进入，这个落点也会写进 DAW 迁移包的 MIDI 和时间轴。
+![一个八分休止的弱起小节，后接第一个完整的 6/8 小节 / A one-eighth-rest pickup followed by the first full 6/8 bar](docs/screenshots/short-bars-0.72.2.png)
 
-This example opens with an eighth rest. The melody enters in bar two, and that downbeat is recorded in both the MIDI and the timeline that accompany the DAW handoff.
+遇到弱起，可以只给开头留下乐句需要的时长。图中的第一小节只有一个八分休止，旋律从后面的完整 6/8 小节进入。把它导出为 MIDI，这个入口仍在原来的位置。
+
+For a pickup, give the opening bar just the length it needs. Here an eighth rest precedes the first full bar of 6/8. The melody enters on that downbeat in the exported MIDI as well. [弱起与导出 / Pickups and export](docs/HELP.md#topic-8-4)
 
 <a id="score"></a>
 
-## 把同一首歌排成简谱 / Prepare the rehearsal score
+## 填上歌词，唱给别人听 / Fit the words and rehearse
 
-![《山色与回声》的深色立体简谱，包含和弦、旋律和歌词 / The demo in dark spatial jianpu with chord symbols, melody and lyrics](docs/screenshots/score-0.72.2.png)
+在人声旋律下填一句自己的词，唱一遍，听哪个字需要拖长。一个字唱过几个音时可以写成一字多音，说唱段可以单独标出节奏。乐器旋律也有自己的歌词面板。给主歌和副歌命名，循环练习难唱的一句，再用连音弧、反复记号和每行小节数整理成排练谱。单旋律可以用传统简谱，有叠音时可选立体或紧凑简谱。
 
-切换到「制谱」，选人声、乐器或两条旋律。在各自的歌词面板逐音对应唱词，用一字多音写拖腔，用说唱标记保留节奏。立体与紧凑简谱可排列多声部，传统简谱适合单声部。调整每行小节、反复与连音弧后导出白底 PDF。
+Fit a line of lyrics to the vocal melody and sing it back. One syllable can span several notes, and spoken lines can keep their rhythm. The instrumental melody has its own lyrics panel. Name the verse and chorus, loop the difficult phrase, then add slurs and repeats to the rehearsal score. Choose traditional jianpu for single-note lines, or spatial or compact notation for overlapping notes. [填词 / Lyrics](docs/HELP.md#topic-6-7) · [一字多音示例 / Melisma project](examples/lingfeng-melisma.lfs) · [说唱示例 / Rap project](examples/lingfeng-rap.lfs) · [段落示例 / Song sections](examples/lingfeng-sections.lfs)
 
-Switch to **Score** and choose the vocal part, instrumental part or both. Fit lyrics to each melody, carry one syllable across multiple notes, or mark spoken passages to show their rhythm. Spatial and compact jianpu support polyphony. Traditional jianpu requires monophonic selected melodies. Set the bars per line, repeats and slurs, then export a white-background PDF. [歌词帮助 / Lyrics guide](docs/HELP.md#topic-6-7) · [拖腔示例 / Melisma project](examples/lingfeng-melisma.lfs) · [说唱示例 / Rap project](examples/lingfeng-rap.lfs)
+**还想试什么？ / Keep exploring**
 
-### 常用功能索引 / Feature guide
-
-| 要做什么 / Task | 工具与示例 / Tools and examples |
+| 想弄清的问题 / Question | 可以试的操作 / Try this |
 | --- | --- |
-| 用键盘录入 / Play the parts | 暂停时按键逐步录入，松开所有琴键与延音踏板后前进。播放时实时记录击键力度，可吸附三连音。 / Enter notes step by step while paused. Release all keys and the sustain pedal to advance. During playback, record live with keyboard velocity and triplet snapping. [MIDI 键盘 / MIDI keyboard](docs/HELP.md#topic-3-7) |
-| 分析与选和弦 / Find a harmony | 内置 87 个音级公式、146 个和弦名称，支持别名与自定义公式。九种调式支持按关系大调或实际主音显示音级。进行库可用等音根音搜索，例如 ♯VI 与 ♭VII 指向相同音高。 / The catalog covers 87 formulas and 146 names, with editable aliases and custom formulas. Across nine modes, display degrees against the relative major or modal tonic. Search progressions by enharmonic roots such as ♯VI and ♭VII. [调式音级 / Modal degrees](docs/HELP.md#topic-5-4) · [进行检索 / Progression search](docs/HELP.md#topic-4-10) |
-| 排练段落 / Rehearse sections | 用主歌、副歌等段落名定位与循环，在谱面压缩重复段，标出多音连音弧与跨小节延音。 / Navigate and loop named sections such as verse or chorus. On the score, compress repeats, add phrase slurs and tie sustained notes across bars. [段落示例 / Section project](examples/lingfeng-sections.lfs) · [反复 / Repeats](docs/HELP.md#topic-6-8) · [连音弧 / Phrase slurs](docs/HELP.md#topic-6-10) |
-| 试听编配 / Hear the arrangement | 分轨调节音量、独奏或静音。六组随附音源为三组 STK 音色、Greg Sullivan 电钢琴、GeneralUser GS 与 PFSynth 钢琴。 / Set each track’s level, solo or mute. The six bundled sound packs include three STK collections, Greg Sullivan electric pianos, GeneralUser GS and PFSynth piano. [播放 / Playback](docs/HELP.md#topic-7-1) · [音源 / Sound packs](docs/SOUNDBANKS.md) |
+| 同一个音在换调式后是第几级？ / Which degree is this note in a different mode? | 在九种调式中切换，用关系大调或实际主音读音级，再对照音名。 / Compare the relative-major and modal-tonic degree labels against the note names. [调式音级 / Modal degrees](docs/HELP.md#topic-5-4) |
+| Gm–C–F 为什么也叫 ii–V–I？ / When is Gm–C–F a ii–V–I? | 在「保存所选和弦」里把参考主音从 C 换成 F，原来的 v–I–IV 就读成 ii–V–I。保存后可以在别的调上试这组进行。 / Change the reference tonic from C to F to see the numerals change, then reuse the saved progression in a new key. [保存进行 / Save a progression](docs/HELP.md#topic-4-10) |
+| 为什么同一组音可以有几个和弦名？ / Why can one set of notes have several chord names? | 在和弦性质设置里对照音级公式和别名。内置 87 个公式、146 个名称。在「工具 → 管理和弦」添加的新公式，被作品用到后会随工程保存。 / Compare 87 formulas and 146 names. Add a formula in **Manage chords** and use it in the song to save its definition with the project. [和弦名称与公式 / Chord names and formulas](docs/HELP.md#topic-5-4) |
+| 哪个声部盖住了主唱？ / Which part is masking the vocal line? | 在混音器逐轨独奏、静音、调整音量，听清楚后再一起播放。 / Solo, mute and balance individual tracks, then listen to them together. [播放与音源 / Playback and sounds](docs/HELP.md#topic-7-1) |
 
 <a id="export"></a>
 
-## 保存、交换与移交 / Save, exchange and hand off
+## 把写好的歌带到下一次排练 / Share the song and keep writing
 
-| 用途 / Purpose | 文件与可保留的内容 / Formats and contents |
+| 你想做什么 / What’s next? | 选哪种文件 / What to save |
 | --- | --- |
-| 继续编辑 / Resume editing | `.lfs` 保存轨道、歌词、和弦、鼓点与谱面排版。打开旧工程也支持 `.leadsheet`。 / Save tracks, lyrics, harmony, drums and page layout in `.lfs`. Older `.leadsheet` projects can also be opened. |
-| 在 DAW 继续制作 / Produce in a DAW | 导出含所选声部的分轨 MIDI、各自独立的 MIDI 及时间轴说明。分轨共用零点，保留开头的留白。向已有 DAW 工程导入时，核对速度、拍号和弱起后的第一拍。 / The DAW bundle includes a multitrack MIDI file, separate MIDI files and a timeline guide. All tracks share the same origin and retain leading rests. Check the tempo, meter and first downbeat when importing into an existing DAW session. |
-| 和其他制谱工具交换 / Exchange notation | 支持导入导出 MusicXML、压缩 MXL 和 ABC。完整 ABC 可写两条旋律的首段唱词及和弦演奏音符，说唱歌词会省略。 / Import and export MusicXML, compressed MXL or ABC. Full ABC can include the first sung verse of each melody and the performed chord notes. It omits rap lyrics. |
-| 生成 YuE2 输入 / Prepare YuE2 input | 使用兼容 ABC，要求单声部、大调或小调，并将音符边界和换和弦时点对齐到支持的二进制网格。导出前可确认和弦替换。 / YuE2-compatible ABC requires monophonic parts, major or minor keys and binary-grid timing for notes and chord changes. Review proposed chord substitutions before exporting. |
-| 分享试听与排练 / Share audio and parts | MP3 可用随附音源离线渲染，也可通过 Windows MIDI 实时录制。PDF 输出当前谱面的所选页。 / Render an MP3 offline with the bundled sounds or record Windows MIDI output in real time. Export selected pages of the current score to PDF. |
+| 留下今天的草稿 / Pick up where you left off | 保存 `.lfs`，下次接着改旋律、歌词、伴奏和排版。也能打开旧版 `.leadsheet` 工程。 / Save the song and page layout together in an editable project. |
+| 让朋友跟唱 / Give someone a part to sing | 导出选定谱页的 PDF，配一份用内置音源离线渲染的 MP3，让对方边看边听。 / Send a PDF of the selected pages and an MP3 rendered with the bundled sounds. |
+| 交给编曲伙伴 / Continue in a DAW | 导出分轨 MIDI，或用 DAW 迁移包取得共用起点的独立 MIDI 和时间轴说明，保留弱起与开头留白。 / Send multitrack MIDI or a DAW bundle with separate, aligned tracks and a timeline guide. |
+| 在其他制谱软件续写 / Edit the notation elsewhere | 导入导出 MusicXML、MXL 或 ABC。完整 ABC 可带两条旋律各自的首段唱词和实际弹奏的和弦音，说唱歌词除外。 / Exchange MusicXML, compressed MXL or ABC. Full ABC can carry the first sung verse of each melody and the performed chord notes. |
+| 准备 YuE2 输入 / Prepare input for YuE2 | 用兼容 ABC 导出单声部大调或小调素材。将音符边界与换和弦时点对齐到支持的二进制网格，可在导出前核对和弦替换。 / Use compatible ABC for monophonic major/minor material with grid-aligned notes and changes. Review chord substitutions before export. |
 
-[按格式导出 / Export by format](docs/HELP.md#topic-8-3) · [ABC 与 YuE2 / ABC and YuE2](docs/HELP.md#topic-8-2) · [工程格式 / File format](docs/FORMAT.md) · [示例工程 / Example projects](examples)
+[导出操作 / Export guide](docs/HELP.md#topic-8-3) · [ABC 与 YuE2 / ABC and YuE2](docs/HELP.md#topic-8-2) · [更多示例工程 / More practice projects](examples)
 
 <a id="source"></a>
 
