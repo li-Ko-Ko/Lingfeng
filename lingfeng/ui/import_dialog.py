@@ -52,7 +52,8 @@ class MidiImportDialog(QDialog):
         self.meter.setEnabled(bool(data.meters))
         self.meter.setToolTip(tr('关闭时，插入的小节使用目标位置的拍号。'))
         layout.addWidget(self.meter)
-        tempo = round(data.tempos[0][1]) if data.tempos else 120
+        from lingfeng.audio.midi_import import first_tempo
+        tempo = f'{first_tempo(data):.8g}'
         self.tempo = QCheckBox(tr('应用文件速度到整个工程：{0} BPM', tempo))
         layout.addWidget(self.tempo)
         info = QLabel(tr('MIDI 导入音高、起止和力度。工程音源保持原样。勾选速度时，首个 MIDI 速度应用到整个工程。'))

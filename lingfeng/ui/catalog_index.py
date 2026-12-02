@@ -1,6 +1,7 @@
 """Searchable name and tag index shared by the music catalogs."""
 from PySide6.QtCore import Qt, QSignalBlocker, Signal
-from PySide6.QtWidgets import QLineEdit, QListWidget, QListWidgetItem, QMenu, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMenu, QToolButton, QVBoxLayout, QWidget)
 
 from lingfeng.platform.i18n import tr
 from lingfeng.music.catalog_tags import unique_tags
@@ -122,28 +123,90 @@ class TagFilter(QToolButton):
         self.clear_action.setEnabled(bool(labels))
 
 
-class CatalogIndex(QWidget):
-    selected = Signal(object)
+class MeterSourceFilter(QWidget):
+    changed = Signal()
 
     def __init__(self, parent=None, *, translate=tr):
         super().__init__(parent)
+        self.translate = translate
+        self.meter = QComboBox()
+        self.source = QComboBox()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0,0,0,0)
+        for selector, label in ((self.meter,'拍号'), (self.source,'预设来源')):
+            selector.setAccessibleName(translate(label))
+            layout.addWidget(selector)
+            selector.currentIndexChanged.connect(self.changed)
+
+    def set_options(self, meters, sources):
+        for selector, title, values in (
+            (self.meter,'全部拍号',[(f'{n}/{d}', f'{n}/{d}') for n,d in sorted(set(meters),key=lambda m:(m[1],m[0]))]),
+            (self.source,'全部来源',[(self.translate(s), s) for s in sorted(set(sources))]),
+        ):
+            previous = selector.currentData()
+            with QSignalBlocker(selector):
+                selector.clear()
+                selector.addItem(self.translate(title),None)
+                for label, value in values:selector.addItem(label,value)
+                selector.setCurrentIndex(max(0,selector.findData(previous)))
+
+    def matches(self, meters, source):
+        meter = self.meter.currentData()
+        return (self.source.currentData() in (None,source)
+                and (not meter or not meters or meter in meters))
+
+    def clear_selection(self):
+        self.meter.setCurrentIndex(0)
+        self.source.setCurrentIndex(0)
+
+
+def reference_links(title, links, translate=tr):
+    text=' · '.join(f'<a href="{url}">{name}</a>' for name,url in links)
+    label=QLabel(translate(title)+'　'+text)
+    label.setOpenExternalLinks(True)
+    label.setWordWrap(True)
+    return label
+
+
+class CatalogIndex(QWidget):
+    selected = Signal(object)
+
+    def __init__(self, parent=None, *, translate=tr, meter_source=False):
+        super().__init__(parent)
         self.translate=translate
-        self.search=QLineEdit()
-        self.search.setPlaceholderText(translate('搜索名称或标签'))
-        self.search.setClearButtonEnabled(True)
-        self.tags=TagFilter(translate=translate)
         self.list=QListWidget()
         self.rows=[]
         layout=QVBoxLayout(self)
         layout.setContentsMargins(0,0,0,0)
-        for w in (self.search,self.tags,self.list):layout.addWidget(w)
-        self.search.textChanged.connect(self._filter)
-        self.tags.changed.connect(self._filter)
+        self.filters=MeterSourceFilter(translate=translate) if meter_source else None
+        if self.filters:
+            layout.addWidget(self.filters)
+            self.filters.changed.connect(self._filter)
+        else:
+            self.search=QLineEdit()
+            self.search.setPlaceholderText(translate('搜索名称或标签'))
+            self.search.setClearButtonEnabled(True)
+            self.tags=TagFilter(translate=translate)
+            layout.addWidget(self.search)
+            layout.addWidget(self.tags)
+            self.search.textChanged.connect(self._filter)
+            self.tags.changed.connect(self._filter)
+        layout.addWidget(self.list)
         self.list.currentRowChanged.connect(lambda _:self.selected.emit(self.current_id()))
 
     def current_id(self):
         item=self.list.currentItem()
         return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def set_patterns(self, rows, selected_id=None):
+        previous=self.current_id()
+        self.filters.set_options((m for _,_,meters,_ in rows for m in meters),
+                                 {src for _,_,_,src in rows} | {'用户自定义'})
+        self.rows=[(key,name,tuple(f'{n}/{d}' for n,d in meters),source)
+                   for key,name,meters,source in rows]
+        if any(row[0]==selected_id and not self._matches(row) for row in self.rows):
+            with QSignalBlocker(self.filters):self.filters.clear_selection()
+        self._populate(selected_id if selected_id is not None else previous)
 
     def set_entries(self, rows, selected_id=None, *, tag_groups=None):
         previous=self.current_id()
@@ -160,6 +223,7 @@ class CatalogIndex(QWidget):
         self._populate(selected_id if selected_id is not None else previous)
 
     def _matches(self,row):
+        if self.filters:return self.filters.matches(row[2],row[3])
         return self.tags.matches(row[2]) and all(w in row[3] for w in self.search.text().casefold().split())
 
     def _filter(self,*args):

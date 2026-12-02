@@ -5,61 +5,73 @@ from functools import lru_cache
 from fractions import Fraction
 
 from lingfeng.music.model import DrumBlock, DrumHit, DrumPattern, Note, PPQ, uid
-from lingfeng.music.drum_styles import CLAVES, CLAVE_METERS, GROUPS, STYLES, TWO_BAR_PATTERNS, clave_hits, style_hits
+from lingfeng.music.beat_groups import beat_groups, default_groups
+from lingfeng.music.drum_styles import (ALL_METERS, CLAVES, CLAVE_METERS, DRUM_METERS, GROUPS, LESSON_BEATS, REFERENCE_METERS, STYLES, TWO_BAR_PATTERNS,
+                                        clave_hits, legacy_style_hits, style_hits)
 
 MAX_CYCLE_BARS = 16
 DRUM_SPEEDS = (0.25, 0.5, 1, 2, 4)
 
-BUILTINS = {'rock': '摇滚八分', 'four_floor': '四拍踩鼓',
+BUILTINS = {key: style[0] for key, style in LESSON_BEATS.items()}
+# Retired IDs are still valid in performed blocks and saved edit recipes.
+SAVED_PATTERN_NAMES = {'rock': '摇滚八分', 'four_floor': '四拍踩鼓',
             'shuffle': '摇摆节奏', 'half_time': '半拍律动'}
-BUILTINS.update({key:style[0] for key,style in STYLES.items()})
-BUILTINS.update({key:style[0] for key,style in CLAVES.items()})
+SAVED_PATTERN_NAMES.update({key:style[0] for key,style in STYLES.items()})
+SAVED_PATTERN_NAMES.update({key:style[0] for key,style in CLAVES.items()})
 
 # Shared by the score's compact cues and the editor's timing guides.
 CUE_PIECES = {35:'kick', 36:'kick', 37:'sidestick', 38:'snare', 40:'snare'}
 CUE_LABELS = {'kick':'大鼓', 'snare':'小鼓', 'sidestick':'鼓边'}
 
 
-def builtin_pattern(key, numerator, denominator):
+def builtin_pattern(key, numerator, denominator, groups=(), *, legacy=False):
+    if not legacy and (numerator,denominator) not in DRUM_METERS[key]:
+        raise ValueError('鼓组节奏型与目标小节拍号不匹配。')
+    groups = groups or default_groups(numerator,denominator)
     if key in CLAVES:
         if (numerator,denominator) not in CLAVE_METERS:
             raise ValueError('鼓组节奏型与目标小节拍号不匹配。')
-        return DrumPattern(BUILTINS[key],numerator,denominator,clave_hits(key),id=key,bars=2)
+        return DrumPattern(SAVED_PATTERN_NAMES[key],numerator,denominator,clave_hits(key),id=key,bars=2)
     if key in STYLES:
-        hits=style_hits(key,numerator,denominator)
+        if (numerator,denominator)==REFERENCE_METERS[key]:
+            groups=default_groups(numerator,denominator)
+        hits=legacy_style_hits(key,numerator,denominator) if legacy else style_hits(key,groups,denominator)
         bars=2 if key in TWO_BAR_PATTERNS else 1
         if bars==2:
             offset=numerator*PPQ*4//denominator
             hits=hits+[replace(hit,start=hit.start+offset) for hit in hits]
-        return DrumPattern(BUILTINS[key],numerator,denominator,hits,id=key,bars=bars)
-    beat = PPQ * 4 // denominator
+        return DrumPattern(SAVED_PATTERN_NAMES[key],numerator,denominator,hits,id=key,bars=bars)
+    unit = PPQ * 4 // denominator
     hits = []
-    for index in range(numerator):
-        tick = index * beat
+    tick = 0
+    if legacy or key=='four_floor':groups=(1,)*numerator
+    for index,size in enumerate(groups):
+        beat=size*unit
         kick_period = {'four_floor': 1, 'half_time': 4}.get(key, 2)
         if index % kick_period == 0:
             hits.append(DrumHit(tick, 36, 104))
-        backbeat = index % 4 == 2 if key == 'half_time' else index % 2 == 1
+        backbeat = index % 4 == (1 if len(groups)==2 and not legacy else 2) if key == 'half_time' else index % 2 == 1
         if backbeat:
             hits.append(DrumHit(tick, 37 if key == 'shuffle' else 38, 98))
         upbeat = beat * 2 // 3 if key == 'shuffle' else beat // 2
         hits.extend([DrumHit(tick, 42, 78, beat // 6),
                      DrumHit(tick + upbeat, 42, 62, beat // 6)])
-    return DrumPattern(BUILTINS[key], numerator, denominator,
+        tick += beat
+    return DrumPattern(SAVED_PATTERN_NAMES[key], numerator, denominator,
                        sorted(hits, key=lambda hit: (hit.start, hit.pitch)), id=key)
 
 
 @lru_cache(maxsize=64)
 def _group_ids(numerator,denominator):
     meter=numerator,denominator
-    return [(name,tuple(k for k in ids if k not in CLAVES or meter in CLAVE_METERS)) for name,ids in GROUPS.items()]
+    return [(name,tuple(k for k in ids if meter in DRUM_METERS[k])) for name,ids in GROUPS.items()]
 
 
 @lru_cache(maxsize=64)
 def _selection_groups(numerator,denominator):
     # The pickers need identifiers and labels, so they can rebuild a menu or
     # refresh a cell without allocating notes for the entire library.
-    return [(name,[DrumPattern(BUILTINS[k],numerator,denominator,[],id=k) for k in ids])
+    return [(name,[DrumPattern(SAVED_PATTERN_NAMES[k],numerator,denominator,[],id=k,bars=2 if k in TWO_BAR_PATTERNS else 1) for k in ids])
             for name,ids in _group_ids(numerator,denominator)]
 
 
@@ -71,7 +83,7 @@ def pattern_groups(project,tick,*,labels_only=False):
     bar=project.measures[project.measure_at(tick)]
     meter=bar.numerator,bar.denominator
     groups=list(_selection_groups(*meter)) if labels_only else [
-        (name,[builtin_pattern(key,*meter) for key in ids]) for name,ids in _group_ids(*meter)]
+        (name,[builtin_pattern(key,*meter,beat_groups(bar)) for key in ids]) for name,ids in _group_ids(*meter)]
     custom=[p for p in project.drum_patterns if (p.numerator,p.denominator)==meter]
     if custom:groups.append(('工程鼓型',custom))
     return groups
@@ -111,13 +123,44 @@ def migrate_style_ids(data):
             if block.get('pattern') in renamed:block['pattern']=renamed[block['pattern']]
 
 
+def preserve_legacy_drum_catalog(project):
+    """Materialize an old ID only when its original performance would change."""
+    if not project.measures:return
+    for block in project.drum_blocks:
+        if isinstance(block.pattern,str) and block.pattern in SAVED_PATTERN_NAMES and block.hits is None and type(block.start) is int:
+            bar=project.measures[project.measure_at(block.start)]
+            meter=bar.numerator,bar.denominator
+            if meter not in ALL_METERS or bar.ticks<=0:continue
+            old=builtin_pattern(block.pattern,*meter,legacy=True)
+            if (meter not in DRUM_METERS[block.pattern] or
+                    old.hits!=builtin_pattern(block.pattern,*meter,beat_groups(bar)).hits):
+                block.hits=old.hits
+                block.bars=old.bars
+                if bar.ticks<bar.nominal_ticks:
+                    cycle=bar.ticks*old.bars
+                    folded={}
+                    for hit in old.hits:
+                        onset=hit.start%cycle
+                        folded[onset,hit.pitch]=replace(hit,start=onset)
+                    block.hits=sorted(folded.values(),key=lambda h:(h.start,h.pitch))
+        recipe=block.last_pattern_edit
+        if isinstance(recipe,dict) and recipe.get('pattern_id') in SAVED_PATTERN_NAMES and 'source' not in recipe:
+            key=recipe['pattern_id']
+            meter=tuple(recipe.get('meter',()))
+            if (len(meter)==2 and meter[0] in range(1,17) and meter[1] in (2,4,8,16)
+                    and (key not in CLAVES or meter in CLAVE_METERS)):
+                old=builtin_pattern(key,*meter,legacy=True)
+                if meter not in DRUM_METERS[key] or old.hits!=builtin_pattern(key,*meter).hits:
+                    recipe['source']=asdict(old)
+
+
 def _resolve(project, block, bar):
     if block.hits is not None:
         label='空白节奏块' if block.pattern=='' and not block.hits else '自定义鼓型'
         if has_drawn_performance(block):label='单次鼓点'
         return DrumPattern(label, bar.numerator, bar.denominator, block.hits, id=block.id, bars=block.bars)
-    if block.pattern in BUILTINS:
-        return builtin_pattern(block.pattern, bar.numerator, bar.denominator)
+    if block.pattern in SAVED_PATTERN_NAMES:
+        return builtin_pattern(block.pattern, bar.numerator, bar.denominator, beat_groups(bar))
     pattern = next((p for p in project.drum_patterns if p.id == block.pattern), None)
     if pattern is None:
         raise ValueError('找不到节奏块的节奏型。')
@@ -137,8 +180,8 @@ def last_applied_pattern(project,block):
     key=recipe['pattern_id']
     bar=project.measures[project.measure_at(block.start)]
     if 'source' not in recipe:
-        if key not in CLAVES or (bar.numerator,bar.denominator) in CLAVE_METERS:
-            return builtin_pattern(key,bar.numerator,bar.denominator)
+        if (bar.numerator,bar.denominator) in DRUM_METERS[key]:
+            return builtin_pattern(key,bar.numerator,bar.denominator,beat_groups(bar))
         pattern=builtin_pattern(key,*recipe['meter'])
     else:
         data=recipe['source']
@@ -170,7 +213,8 @@ def stamp_drum_pattern(project,block,pattern,start_bar=1,*,speed=None,bars=None)
     hits=[DrumHit(n.start-block.start,n.pitch,n.velocity,n.duration) for n in render_hits(project,[target])]
     recipe=dict(pattern_id=pattern.id,start_bar=start_bar,bars=bars,speed=speed,
                 meter=[pattern.numerator,pattern.denominator])
-    if pattern.id not in BUILTINS or (pattern.id in CLAVES and tuple(recipe['meter']) not in CLAVE_METERS):
+    if (tuple(recipe['meter']) not in DRUM_METERS.get(pattern.id,())
+            or builtin_pattern(pattern.id,*recipe['meter'],beat_groups(bar)).hits != pattern.hits):
         recipe['source']=asdict(pattern)
     return replace(target,hits=[],local_hits=hits,fill=block.fill,last_pattern_edit=recipe)
 
@@ -234,14 +278,14 @@ def reusable_pattern(project, block):
 def pattern_identity(project, block):
     """Return a catalog key and name, or a generic label for unlisted performance data."""
     if block.hits is None:
-        if block.pattern in BUILTINS:return block.pattern,BUILTINS[block.pattern]
+        if block.pattern in SAVED_PATTERN_NAMES:return block.pattern,SAVED_PATTERN_NAMES[block.pattern]
         for preset in project.drum_patterns:
             if preset.id==block.pattern:return preset.id,preset.name
         raise ValueError('找不到节奏块的节奏型。')
     if has_drawn_performance(block):return None,'单次鼓点'
     if not block.hits:return None,'空白节奏块' if block.pattern=='' else '自定义鼓型'
     pattern=pattern_for_block(project,block)
-    key=pattern.id if pattern.id in BUILTINS or any(p.id==pattern.id for p in project.drum_patterns) else None
+    key=pattern.id if pattern.id in SAVED_PATTERN_NAMES or any(p.id==pattern.id for p in project.drum_patterns) else None
     return key,pattern.name
 
 
@@ -256,7 +300,8 @@ def recognize_pattern(project, tick, hits, bars=None,preferred=None):
     bar=project.measures[project.measure_at(tick)]
     meter=bar.numerator,bar.denominator
     if bars is None:bars=1+fingerprint[-1][0]//bar.ticks
-    candidates=_builtin_fingerprints(*meter).get((bars,fingerprint), ())
+    groups=beat_groups(bar)
+    candidates=_builtin_fingerprints(*meter,groups).get((bars,fingerprint), ())
     if preferred in candidates:return preferred
     if preferred:
         for p in project.drum_patterns:
@@ -265,7 +310,7 @@ def recognize_pattern(project, tick, hits, bars=None,preferred=None):
         if len(candidates)>1:
             ordered=sorted(hits,key=lambda h:(h.start,h.pitch))
             for key in candidates:
-                if builtin_pattern(key,*meter).hits==ordered:return key
+                if builtin_pattern(key,*meter,groups).hits==ordered:return key
         return candidates[0]
     return next((p.id for p in project.drum_patterns if p.bars==bars and (p.numerator,p.denominator)==meter
                  and _fingerprint(p.hits)==fingerprint),None)
@@ -276,13 +321,11 @@ def _fingerprint(hits):
 
 
 @lru_cache(maxsize=64)
-def _builtin_fingerprints(numerator,denominator):
-    # The original four presets retain priority, including their historically
-    # indistinguishable fragments in a one-beat bar.
+def _builtin_fingerprints(numerator,denominator,groups=()):
     matches={}
     for key in BUILTINS:
-        if key in CLAVES and (numerator,denominator) not in CLAVE_METERS:continue
-        preset=builtin_pattern(key,numerator,denominator)
+        if (numerator,denominator) not in DRUM_METERS[key]:continue
+        preset=builtin_pattern(key,numerator,denominator,groups)
         matches.setdefault((preset.bars,_fingerprint(preset.hits)),[]).append(key)
     return matches
 
@@ -298,7 +341,7 @@ def resize_cycle(pattern,bars):
 
 def _cycle_bars(project,block):
     if block.hits is not None:return block.bars
-    if block.pattern in BUILTINS:return 2 if block.pattern in TWO_BAR_PATTERNS else 1
+    if block.pattern in SAVED_PATTERN_NAMES:return 2 if block.pattern in TWO_BAR_PATTERNS else 1
     return next(p.bars for p in project.drum_patterns if p.id==block.pattern)
 
 
@@ -634,9 +677,27 @@ def _validate_hits(hits, ticks, min_velocity=1):
         occupied.add(row)
 
 
-def _meter_ends(project, starts):
+def change_drum_grouping(project,index,groups):
+    """Changing beam groups keeps live legacy presets sounding as before."""
+    bar=project.measures[index]
+    old=beat_groups(bar)
+    target=groups or default_groups(bar.numerator,bar.denominator)
+    if old!=target and project.drum_blocks:
+        left,right=project.starts[index:index+2]
+        for block in project.drum_blocks:
+            if left<=block.start<right and block.hits is None and block.pattern in SAVED_PATTERN_NAMES:
+                before=builtin_pattern(block.pattern,bar.numerator,bar.denominator,old)
+                after=builtin_pattern(block.pattern,bar.numerator,bar.denominator,target)
+                if before.hits!=after.hits:
+                    block.hits=before.hits
+                    block.bars=before.bars
+    bar.beat_groups=groups
+
+
+def _meter_ends(project, starts, *, by_groups=False):
     ends = [starts[i] for i, (previous, bar) in enumerate(zip(project.measures, project.measures[1:]), 1)
-            if (previous.numerator, previous.denominator) != (bar.numerator, bar.denominator)]
+            if ((previous.numerator, previous.denominator) != (bar.numerator, bar.denominator) or
+                (by_groups and beat_groups(previous)!=beat_groups(bar)))]
     return ends + [starts[-1]]
 
 
@@ -662,7 +723,7 @@ def _validate_block(project, block, bar, starts):
         if not isinstance(block.fill,str) or block.fill not in FILL_NAMES:
             raise ValueError('节奏块的加花设置无效。')
     if block.hits is None:
-        if block.pattern not in BUILTINS or block.pattern in CLAVES:
+        if block.pattern not in SAVED_PATTERN_NAMES or (bar.numerator,bar.denominator) not in DRUM_METERS[block.pattern]:
             _resolve(project, block, bar)
     else:
         _validate_hits(block.hits, bar.ticks*block.bars)
@@ -695,7 +756,7 @@ def _validate_edit_recipe(recipe):
             if (pattern.id,pattern.numerator,pattern.denominator)!=(key,num,den):raise ValueError
             standard_bars=pattern.bars
         else:
-            if key not in BUILTINS or (key in CLAVES and (num,den) not in CLAVE_METERS):raise ValueError
+            if (num,den) not in DRUM_METERS.get(key,()):raise ValueError
             standard_bars=2 if key in TWO_BAR_PATTERNS else 1
         if type(recipe['start_bar']) is not int or not 1<=recipe['start_bar']<=standard_bars:raise ValueError
     except (TypeError,KeyError,ValueError) as exc:
@@ -703,7 +764,7 @@ def _validate_edit_recipe(recipe):
 
 
 def validate_drums(project):
-    ids=set(BUILTINS)
+    ids=set(SAVED_PATTERN_NAMES)
     for p in project.drum_patterns:
         _validate_pattern(p)
         if p.id in ids:raise ValueError('鼓组节奏型名称、标识或拍号无效。')
@@ -772,7 +833,7 @@ def fit_hits_to_meter(hits, old_ticks, new_ticks, bars):
     return result
 
 
-def conform_meter(project, blocks, previous_ticks=None):
+def conform_meter(project, blocks, previous_ticks=None, previous_measure=None):
     """Split at meter transitions. Retain available custom onsets in the edited bar."""
     if not blocks:
         return []
@@ -795,10 +856,16 @@ def conform_meter(project, blocks, previous_ticks=None):
                 hits = preset.hits
                 bars=preset.bars
                 old_ticks=PPQ*4*preset.numerator//preset.denominator
-            elif hits is None and block.pattern in CLAVES and (bar.numerator,bar.denominator) not in CLAVE_METERS:
-                hits=clave_hits(block.pattern)
-                bars=2
-                old_ticks=4*PPQ
+            elif hits is None and block.pattern in SAVED_PATTERN_NAMES and (bar.numerator,bar.denominator) not in DRUM_METERS[block.pattern]:
+                previous=previous_measure(index,a) if previous_measure else None
+                meter=REFERENCE_METERS[block.pattern]
+                groups=()
+                if previous and (previous.numerator,previous.denominator) in DRUM_METERS[block.pattern]:
+                    meter=previous.numerator,previous.denominator
+                    groups=beat_groups(previous)
+                source=builtin_pattern(block.pattern,*meter,groups)
+                hits,bars=source.hits,source.bars
+                old_ticks=PPQ*4*meter[0]//meter[1]
             if hits is not None:
                 hits = fit_hits_to_meter(hits,old_ticks,bar.ticks,bars)
             phase=block.phase_offset*bar.ticks//old_ticks
@@ -822,7 +889,9 @@ def put_block(project, block):
             or not isinstance(block.id, str) or not block.id):
         raise ValueError('节奏块的标识或时间范围无效。')
     starts = project.starts
-    ends = _meter_ends(project, starts)
+    previous=next((b for b in project.drum_blocks if b.id==block.id),None)
+    within_original=previous and previous.start<=block.start and block.end<=previous.end
+    ends = _meter_ends(project, starts, by_groups=not within_original)
     boundary = ends[bisect_right(ends, block.start)]
     end=min(boundary,block.end)
     cropped=_clip_insets(block,block.start,end) if end!=block.end else {}

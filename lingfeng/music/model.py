@@ -9,6 +9,8 @@ import os
 import uuid
 import zipfile
 import hashlib
+from math import isfinite
+from lingfeng.music.tempo import QUARTER, playback_tempo, quarter_beats, rate_text, valid_unit
 
 PPQ = 960
 FONT_SIZE_MAX = 72
@@ -42,13 +44,7 @@ IONIAN_AUGMENTED = 'Ionian augmented'
 SPELLING_SCALES = {**MODES, IONIAN_AUGMENTED: (0, 2, 4, 5, 8, 9, 11)}
 from lingfeng.music.quality_catalog import QUALITIES, QUALITY_RELATIONS, written_quality
 from lingfeng.audio.events import DEFAULT_VOLUMES, TRACK_ROLES, complete_track_values, source_gain_db
-PATTERNS = {'block':'Sustained block', 'quarters':'Quarter-note block', 'eighths':'Eighth-note block',
-            'sustained_bass_beats':'Sustained bass + beat chords',
-            'up':'Ascending arpeggio', 'down':'Descending arpeggio', 'alberti':'Alberti bass',
-            'bass_chord':'Bass + chord', 'offbeat':'Offbeat chords',
-            'alternating_quarters':'Alternating bass · Quarter blocks',
-            'alternating_eighths':'Alternating bass · Eighth blocks',
-            'alternating_offbeat':'Alternating bass · Offbeat blocks'}
+from lingfeng.music.texture_catalog import PATTERNS
 SHARP = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
 FLAT = ('C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B')
 SECTIONS = ('intro','verse','pre-chorus','chorus','interlude','bridge','solo','refrain','tag','post-chorus','super-chorus','coda','outro')
@@ -145,7 +141,7 @@ class DrumPattern:
 class DrumBlock:
     start: int
     duration: int
-    pattern: str = 'rock'
+    pattern: str = 'ssd_money_beat'
     id: str = field(default_factory=uid)
     hits: list[DrumHit] | None = None
     bars: int = 1  # Cycle length of a local hits override.
@@ -184,7 +180,9 @@ class Chord:
     recognition_disabled: bool = False  # Also bypasses automatic pattern recognition.
     marked: bool = False  # Root/quality/bass are display-only annotations of explicit MIDI.
     include_instrument_in_recognition: bool | None = None  # None follows the user preference.
-    instrument_symbol_preference: tuple[int, str] | None = None
+    instrument_symbol_preference: tuple[int, str] | tuple[int, str, int] | None = None
+    root_accidental: int | None = None  # Explicit enharmonic spelling chosen for the chord-only root.
+    bass_unknown: bool = False
 
     @property
     def end(self):
@@ -238,13 +236,26 @@ class Chord:
         if self.empty:return 'N.C.'
         symbol=self.display_symbol
         if symbol is None:return '未识别'
-        return SHARP[symbol.root % 12] + written_quality(symbol.quality) + (f'/{SHARP[symbol.bass % 12]}' if symbol.bass is not None else '')
+        from lingfeng.music.chord_spelling import fallback, tone_with_accidental
+        root=tone_with_accidental(symbol.root,symbol.root_accidental) or fallback(symbol.root,self.flat)
+        suffix = '/?' if symbol.bass_unknown else (f'/{SHARP[symbol.bass % 12]}' if symbol.bass is not None else '')
+        return root.name + written_quality(symbol.quality) + suffix
 
-    def roman(self, tonic, flat=False, mode=None):
+    def roman(self, tonic, flat=False, mode=None, *, root_context=None):
         if self.empty:return 'N.C.'
         symbol=self.display_symbol
         if symbol is None:return '?'
         d, a, _ = spelling(symbol.root, tonic, flat, mode)
+        if root_context is not None or symbol.root_accidental is not None:
+            from lingfeng.music.chord_spelling import accidental, scale_tones, tone_for, tone_with_accidental
+            written=(tone_for(symbol.root,root_context,self) if root_context is not None
+                     else tone_with_accidental(symbol.root,symbol.root_accidental))
+            if written is not None:
+                reference=scale_tones(tonic%12,mode or 'Ionian')[0]
+                degree=(written.letter-reference.letter)%7
+                alteration=accidental((symbol.root-tonic)%12,MAJOR[degree])
+                if abs(alteration)<=1:
+                    d,a=degree+1,alteration
         r = ('I', 'II', 'III', 'IV', 'V', 'VI', 'VII')[d - 1]
         suffix = symbol.quality
         minor='b3' in QUALITY_RELATIONS[suffix]
@@ -252,35 +263,28 @@ class Chord:
             r = r.lower()
         suffix = {'m': '', 'min':'', '-':'', 'dim': '°', 'dim7':'°7', 'm7b5': 'ø7', 'aug': '+'}.get(suffix,
                  suffix[1:] if minor and suffix.startswith('m') else suffix)
-        label = ('♯' if a > 0 else '♭' if a < 0 else '') + r + written_quality(suffix)
-        if symbol.bass is not None:
+        label = ('♯'*a if a>0 else '♭'*(-a)) + r + written_quality(suffix)
+        if symbol.bass_unknown:
+            label += '/?'
+        elif symbol.bass is not None:
             label += '/' + degree_text(symbol.bass, tonic, flat, mode=mode)
         return label
 
-    def render_notes(self, *, pitches=None):
+    def render_notes(self, *, pitches=None, legacy_alberti=False):
         """Absolute events; null notes retain the legacy chord-relative generator."""
         if self.notes is not None:
             return sorted([Note(n.start+self.start,n.duration,n.pitch,n.velocity,id=n.id,event_id=n.event_id) for n in self.notes],key=lambda n:(n.start,n.pitch))
-        out=[]; pitches=self.pitches if pitches is None else pitches
-        from lingfeng.music.rhythm import ALTERNATING, Rhythm
-        if self.pattern in (*ALTERNATING,'sustained_bass_beats'):
-            return sorted([Note(self.start+t,d,p,self.velocity_for_pitch(p,pitches),id=f'{self.id}:{t}:{p}')
-                           for t,d,p in Rhythm(self.pattern,tuple(pitches),self.gate).events(self.duration)],key=lambda n:(n.start,n.pitch))
-        step=PPQ if self.pattern in ('quarters','bass_chord') else PPQ//2
-        if self.pattern=='block':step=self.duration
-        offset=PPQ//2 if self.pattern=='offbeat' else 0
-        if self.pattern=='offbeat':step=PPQ
-        for index,t in enumerate(range(offset,self.duration,step)):
-            chosen=pitches
-            if self.pattern in ('up','down'):
-                order=pitches if self.pattern=='up' else list(reversed(pitches))
-                chosen=[order[index%len(order)]]
-            elif self.pattern=='alberti':
-                order=[pitches[0],pitches[-1],pitches[1],pitches[-1]];chosen=[order[index%4]]
-            elif self.pattern=='bass_chord':chosen=[pitches[0]] if index%2==0 else pitches[1:]
-            duration=min(self.duration-t, step if self.pattern=='block' else max(1,round(step*self.gate)))
-            for pitch in chosen:
-                out.append(Note(self.start+t,duration,pitch,self.velocity_for_pitch(pitch,pitches),id=f'{self.id}:{index}:{pitch}'))
+        from itertools import groupby
+        from lingfeng.music.rhythm import Rhythm
+        pitches=tuple(self.pitches if pitches is None else pitches)
+        played=Rhythm(self.pattern,pitches,self.gate).events(self.duration)
+        indexed=self.pattern in ('block','quarters','eighths','up','down','alberti','bass_chord','offbeat')
+        out=[]
+        for index,(tick,events) in enumerate(groupby(sorted(played),key=lambda event:event[0])):
+            for _,duration,pitch in events:
+                if legacy_alberti and index%4==2:pitch=pitches[1]
+                ident=f'{self.id}:{index if indexed else tick}:{pitch}'
+                out.append(Note(self.start+tick,duration,pitch,self.velocity_for_pitch(pitch,pitches),id=ident))
         return sorted(out,key=lambda n:(n.start,n.pitch))
 
     def materialize(self):
@@ -320,14 +324,22 @@ class Measure:
     section_offset: int = 0
     section_changes: tuple = ()
     actual_ticks: int | None = None
+    beat_groups: tuple = ()
 
     def __post_init__(self):
+        from lingfeng.music.beat_groups import validate_groups
+        validate_groups(self.beat_groups,self.numerator)
+        self.beat_groups = tuple(self.beat_groups)
         self.section=section_name(self.section)
         self.section_changes=tuple((offset,section_name(name)) for offset,name in self.section_changes)
 
     def section_points(self):
         first=((self.section_offset,section_name(self.section)),) if self.section else ()
         return first+self.section_changes
+
+    def section_label(self):
+        """Group all names for display at the barline, including older timed markers."""
+        return ' / '.join(name for _,name in self.section_points())
 
     def set_section_points(self, points):
         ordered=sorted((offset,section_name(name)) for offset,name in dict(points).items())
@@ -352,7 +364,7 @@ def _default_audio():
 class Project:
     title: str = '未命名作品'
     author: str = ''
-    bpm: int = 100
+    bpm: float = 100  # Playback tempo in quarter notes per minute.
     measures: list[Measure] = field(default_factory=lambda: [Measure() for _ in range(8)])
     notes: list[Note] = field(default_factory=list)
     chords: list[Chord] = field(default_factory=list)
@@ -371,6 +383,17 @@ class Project:
     chord_presets: list = field(default_factory=list)
     chord_rhythm_presets: list = field(default_factory=list)
     catalog_tags: dict = field(default_factory=dict)
+    tempo_unit: str = QUARTER
+    # MusicXML can give a printed rate different from its playback tempo.
+    printed_tempo: float | None = None
+
+    @property
+    def tempo_rate(self):
+        return self.bpm / quarter_beats(self.tempo_unit) if self.printed_tempo is None else self.printed_tempo
+
+    @property
+    def tempo_label(self):
+        return f'{self.tempo_unit} = {rate_text(self.tempo_rate)}'
 
     def __post_init__(self):
         self.audio = complete_track_values(self.audio)
@@ -483,15 +506,25 @@ class Project:
         from lingfeng.music.meter import rescan_chord
         old={c['id']:c for c in before.get('chords',[])}
         meter_changed=[(m.numerator,m.denominator) for m in self.measures]!=[(m['numerator'],m['denominator']) for m in before.get('measures',[])]
+        prior_contexts=before.get('contexts',[])
+        contexts_changed=[asdict(ctx) for ctx in self.contexts]!=prior_contexts
+        prior_starts=[ctx['start'] for ctx in prior_contexts]
         changed=[]
         for c in self.chords:
             previous=old.get(c.id);current=asdict(c)
-            if previous is not None:previous={'instrument_symbol_preference':None,**previous}
-            if not meter_changed and current==previous:continue
+            if previous is not None:
+                previous={'instrument_symbol_preference':None,'root_accidental':None,'bass_unknown':False,
+                          'pattern':'block','bar_aligned':False,'custom_rhythm':False,**previous}
+            key_changed=False
+            if previous and prior_contexts and (contexts_changed or c.start!=previous['start']):
+                prior=prior_contexts[bisect.bisect_right(prior_starts,previous['start'])-1]
+                now=self.context_at(c.start)
+                key_changed=(now.tonic,now.mode)!=(prior['tonic'],prior['mode'])
+            if not (meter_changed or key_changed) and current==previous:continue
             if previous is not None:
                 current['include_instrument_in_recognition']=previous.get('include_instrument_in_recognition')
                 current['instrument_symbol_preference']=previous['instrument_symbol_preference']
-            if meter_changed or current!=previous:rescan_chord(self,c)
+            if meter_changed or key_changed or current!=previous:rescan_chord(self,c,key_changed=key_changed)
             changed.append(c)
         old_instrument=before.get('instrument_notes',[])
         if len(self.instrument_notes)!=len(old_instrument) or any(
@@ -553,6 +586,7 @@ class Project:
         return 'both' if scale and inside else 'scale' if scale else 'chord' if inside else 'other'
 
     def set_context(self, ranges, **kwargs):
+        key_changes=[]
         for start, end in merge_ranges(ranges):
             pieces = []
             for c in self.contexts:
@@ -564,6 +598,7 @@ class Project:
                 middle = copy.copy(c); middle.start = max(start, c.start); middle.end = min(end, c.end)
                 for key, value in kwargs.items():
                     setattr(middle, key, value)
+                if (middle.tonic,middle.mode)!=(c.tonic,c.mode):key_changes.append((middle.start,middle.end))
                 pieces.append(middle)
                 if c.end > end:
                     right = copy.copy(c); right.start = end; pieces.append(right)
@@ -572,6 +607,11 @@ class Project:
                 starts=self.starts[:-1]
                 self.marks=sorted(set(self.marks+[starts.index(t) for t in (start,end) if t in starts]))
         self.validate()
+        if key_changes:
+            from lingfeng.music.meter import rescan_chord
+            affected=[chord for chord in self.chords if any(a<=chord.start<b for a,b in key_changes)]
+            for chord in affected:rescan_chord(self,chord,key_changed=True)
+            self.rescan_instrument_recognition(affected)
 
     def add_note(self, note, replace=False, merge=False, overwrite=False, *, track=0):
         if note.end > self.end or note.start < 0 or not 21 <= note.pitch <= 108 or note.duration <= 0:
@@ -597,18 +637,26 @@ class Project:
         return m.numerator,m.denominator,c.tonic,c.mode
 
     def marker_visible(self,index):
-        return index==0 or self.marker_value(index)!=self.marker_value(index-1)
+        return (index==0 or self.marker_value(index)!=self.marker_value(index-1)
+                or self.measures[index].beat_groups != self.measures[index-1].beat_groups)
 
-    def set_markers(self,indices,tonic=None,mode=None,numerator=None,denominator=None,allow_trim=False):
+    def set_markers(self,indices,tonic=None,mode=None,numerator=None,denominator=None,allow_trim=False,beat_groups=None):
         """Apply only to the explicitly selected bars, retaining other bars."""
         indices=sorted(set(indices))
         if not indices or any(i<0 or i>=len(self.measures) for i in indices):raise ValueError('请选择有效的小节。')
         from lingfeng.music.meter import losses, splice_chords
         if numerator is not None:
+            if beat_groups is not None:
+                from lingfeng.music.beat_groups import validate_groups
+                validate_groups(beat_groups,numerator)
+                beat_groups=tuple(beat_groups)
             if not allow_trim and any(losses(self,indices,numerator,denominator,include_drums=True)):raise ValueError('缩短小节会裁掉音符，请先移走本小节末尾或跨界的音符。')
             changed=False
             for i in reversed(indices):
                 if (self.measures[i].numerator,self.measures[i].denominator)!=(numerator,denominator):self.change_meter(i,numerator,denominator,True,_split=False);changed=True
+                if beat_groups is not None and self.measures[i].beat_groups!=beat_groups:
+                    from lingfeng.music.drums import change_drum_grouping
+                    change_drum_grouping(self,i,beat_groups)
             if changed:
                 from lingfeng.music.drums import conform_meter
                 self.drum_blocks=conform_meter(self,self.drum_blocks)
@@ -644,6 +692,9 @@ class Project:
             changed=False
             for bar in reversed(range(index+1,len(self.measures))):
                 if (self.measures[bar].numerator,self.measures[bar].denominator)!=(meter.numerator,meter.denominator):self.change_meter(bar,meter.numerator,meter.denominator,True,_split=False);changed=True
+                if self.measures[bar].beat_groups!=meter.beat_groups:
+                    from lingfeng.music.drums import change_drum_grouping
+                    change_drum_grouping(self,bar,meter.beat_groups)
             if changed:
                 from lingfeng.music.drums import conform_meter
                 self.drum_blocks=conform_meter(self,self.drum_blocks)
@@ -656,9 +707,10 @@ class Project:
             raise ValueError('插入后项目不能超过 1000 小节。')
         for offset in range(count):self.insert_measure(index+offset,**settings)
 
-    def insert_measure(self,index,numerator=4,denominator=4,tonic=None,mode=None):
+    def insert_measure(self,index,numerator=4,denominator=4,tonic=None,mode=None,beat_groups=()):
         if not 0<=index<=len(self.measures):raise ValueError('插入位置无效。')
         t=self.starts[index];d=PPQ*4*numerator//denominator
+        measure=Measure(numerator,denominator,beat_groups=beat_groups)
         from lingfeng.engraving.presentation import shift_presentation
         shift_presentation(self,index,t,d)
         from lingfeng.engraving.lyrics import LYRIC_TRACK_KEYS
@@ -707,12 +759,12 @@ class Project:
                 elif a>=t:result.append([a+d,b+d])
                 else:result.extend([[a,t],[t+d,b+d]])
             self.groups[name]=result
-        self.measures.insert(index,Measure(numerator,denominator));self.fill_chord_gaps()
+        self.measures.insert(index,measure);self.fill_chord_gaps()
         self.marks=sorted(set([m+1 if m>=index else m for m in self.marks]+[0,index]+([index+1] if index+1<len(self.measures) else [])))
         self.validate()
 
     def put_chord(self, chord):
-        from lingfeng.music.rhythm import analyze, regenerate
+        from lingfeng.music.rhythm import regenerate
         from lingfeng.music.meter import region_at, rescan_chord
         old=next((c for c in self.chords if c.id==chord.id),None)
         if old and region_at(self,old.start)[2]!=region_at(self,chord.start)[2]:
@@ -720,12 +772,10 @@ class Project:
         # Insert/paste/edit cannot create a region spanning different meters.
         boundary=region_at(self,chord.start)[1]
         if chord.end>boundary:
-            clipped=regenerate(chord,chord.start,boundary,self,explicit=chord.notes is None) or rescan_chord(self,chord.clip(chord.start,boundary))
+            clipped=rescan_chord(self,chord.clip(chord.start,boundary))
             clipped.id=chord.id;chord=clipped
-        old=next((c for c in self.chords if c.id==chord.id),None)
-        rhythm=analyze(old,self) if chord.notes is not None and old and old.recognized and (old.start,old.duration)!=(chord.start,chord.duration) else None
-        if chord.notes is None or rhythm is not None:
-            chord=regenerate(chord,chord.start,chord.end,self,rhythm,explicit=chord.notes is None) or chord
+        if chord.notes is None:
+            chord=regenerate(chord,chord.start,chord.end,self,explicit=True) or chord
         pieces = []
         for old in self.chords:
             if old.id == chord.id:
@@ -784,18 +834,26 @@ class Project:
         from lingfeng.music.drums import splice_blocks, conform_meter
         self.drum_blocks=splice_blocks(self,self.drum_blocks,old_end,new_end)
         measure=self.measures[index]
+        previous_measure=copy.copy(measure)
         measure.set_section_points((offset,name) for offset,name in measure.section_points() if offset<new_duration)
         self.measures[index].numerator = numerator
         self.measures[index].denominator = denominator
+        self.measures[index].beat_groups = ()
         self.measures[index].actual_ticks = None
-        if _split or any(b.bars>1 and b.hits is not None for b in self.drum_blocks):
+        from lingfeng.music.drum_styles import DRUM_METERS
+        if _split or any((b.bars>1 and b.hits is not None) or
+                         (b.hits is None and b.pattern in DRUM_METERS and b.start<new_end and b.end>start
+                          and (numerator,denominator) not in DRUM_METERS[b.pattern]) for b in self.drum_blocks):
             self.drum_blocks=conform_meter(self,self.drum_blocks,
-                    lambda i,t:old_end-start if i==index else self.measures[i].ticks)
+                    lambda i,t:old_end-start if i==index else self.measures[i].ticks,
+                    lambda i,t:previous_measure if i==index else self.measures[i])
         splice_chords(self,old_end,new_end,split_regions=_split)
         if _split:self.validate()
 
     def validate(self):
         for measure in self.measures:
+            from lingfeng.music.beat_groups import validate_groups
+            validate_groups(measure.beat_groups,measure.numerator)
             if measure.numerator not in range(1, 17) or measure.denominator not in (2, 4, 8, 16):
                 raise ValueError('拍号无效。')
             if measure.actual_ticks is not None and (
@@ -815,7 +873,11 @@ class Project:
         validate(self)
         if self.schema_version != 6:
             raise ValueError('不支持的项目版本。')
-        if not 20 <= self.bpm <= 300 or not 1 <= len(self.measures) <= 1000:
+        if not valid_unit(self.tempo_unit) or (self.printed_tempo is not None and
+                (type(self.printed_tempo) not in (int, float) or not isfinite(self.printed_tempo) or self.printed_tempo <= 0)):
+            raise ValueError('速度标记无效。')
+        playback_tempo(self.bpm)
+        if not 1 <= len(self.measures) <= 1000:
             raise ValueError('速度或小节数量无效。')
         for m in self.measures:
             previous_offset=-1
@@ -856,6 +918,7 @@ class Project:
         # a project: users may install a missing pack after opening their score.
         if type(self.notation['per_line']) is not int or not 1<=self.notation['per_line']<=16 or self.notation['style'] not in ('spatial','compact','traditional'):
             raise ValueError('谱面分行或谱式设置无效。')
+        if self.notation.get('beat_lines','grouped') not in ('grouped','units','off'):raise ValueError('谱面字号或谱线设置无效。')
         if not .0001<=self.notation.get('font_size',15)<=FONT_SIZE_MAX or not isinstance(self.notation.get('show_scale_lines',False),bool):raise ValueError('谱面字号或谱线设置无效。')
         if not 4<=self.notation['row_gap']<=32 or not 0<=self.notation.get('system_gap',12)<=80:
             raise ValueError('谱面间距超出范围。')
@@ -869,10 +932,12 @@ class Project:
         ids=[n.id for n in self.notes+self.instrument_notes]+[c.id for c in self.chords]
         for c in self.chords:
             preference=c.instrument_symbol_preference
-            if (not isinstance(c.recognition_disabled,bool) or not isinstance(c.marked,bool)
+            if (not isinstance(c.recognition_disabled,bool) or not isinstance(c.marked,bool) or type(c.bass_unknown) is not bool
                     or c.include_instrument_in_recognition is not None and type(c.include_instrument_in_recognition) is not bool
-                    or preference is not None and (not isinstance(preference,tuple) or len(preference)!=2
+                    or c.root_accidental is not None and (type(c.root_accidental) is not int or abs(c.root_accidental)>1)
+                    or preference is not None and (not isinstance(preference,tuple) or len(preference) not in (2,3)
                         or type(preference[0]) is not int or preference[0] not in range(12)
+                        or len(preference)==3 and (type(preference[2]) is not int or abs(preference[2])>1)
                         or not isinstance(preference[1],str) or preference[1] not in QUALITIES)
                     or c.marked and (not c.recognition_disabled or not c.recognized)
                     or c.recognition_disabled and c.notes is None):
@@ -891,6 +956,9 @@ class Project:
 
     def to_dict(self):
         data=asdict(self)
+        data['chord_texture_version']=2
+        if self.printed_tempo is None:data.pop('printed_tempo')
+        if self.tempo_unit == QUARTER:data.pop('tempo_unit')
         if not self.catalog_tags:data.pop('catalog_tags')
         for block in data['drum_blocks']:
             if block['fill'] is None:block.pop('fill')
@@ -903,10 +971,18 @@ class Project:
                     if not hit['across_bar']:hit.pop('across_bar')
                     if hit['fill_override'] is None:hit.pop('fill_override')
         data['drum_phase_version']=2
+        data['drum_catalog_version']=2
         for chord in data['chords']:
+            if chord['notes'] is not None:
+                for key,default in (('pattern','block'),('custom_rhythm',False),('bar_aligned',False)):
+                    if chord[key]==default:chord.pop(key)
+            if not chord['bass_unknown']:chord.pop('bass_unknown')
             if chord['instrument_symbol_preference'] is None:chord.pop('instrument_symbol_preference')
+            if chord['root_accidental'] is None:chord.pop('root_accidental')
         for measure in data['measures']:
             if measure['actual_ticks'] is None:measure.pop('actual_ticks')
+            if measure['beat_groups']:measure['beat_groups']=list(measure['beat_groups'])
+            else:measure.pop('beat_groups')
             measure['section']=section_name(measure['section'])
             if not measure['section_offset']:measure.pop('section_offset')
             if measure['section_changes']:
@@ -919,6 +995,22 @@ class Project:
     @classmethod
     def from_dict(cls, data):
         data = copy.deepcopy(data)
+        # Self-describing quality keys can be validated and played before
+        # publishing the score's additional definitions for recognition.
+        from lingfeng.music.quality_catalog import restore_quality
+        custom_codes = set()
+        for item in (*data.get('chords',()), *data.get('chord_presets',())):
+            quality = item.get('quality')
+            preference = item.get('instrument_symbol_preference')
+            for code in (quality, preference[1] if isinstance(preference,(list,tuple)) and len(preference)>1 else None):
+                if isinstance(code,str) and '@' in code:
+                    custom_codes.add(code)
+        texture_version=data.pop('chord_texture_version',1)
+        if type(texture_version) is not int or texture_version not in (1,2):
+            raise ValueError('和弦节奏型库版本无效。')
+        drum_catalog_version=data.pop('drum_catalog_version',1)
+        if type(drum_catalog_version) is not int or drum_catalog_version not in (1,2):
+            raise ValueError('鼓型库版本无效。')
         drum_phase_version=data.pop('drum_phase_version',1)
         if type(drum_phase_version) is not int or drum_phase_version not in (1,2):
             raise ValueError('鼓组循环相位无效。')
@@ -927,9 +1019,18 @@ class Project:
             for spec in audio.values():
                 if isinstance(spec,dict) and spec.get('device') in ('builtin','samples'):spec['device']='synth:stk-essentials'
         if data.get('schema_version')==5:data['schema_version']=6
+        from lingfeng.music.chord_spelling import fallback
         for c in data.get('chords',[]):
-            if isinstance(c.get('instrument_symbol_preference'),list):
-                c['instrument_symbol_preference']=tuple(c['instrument_symbol_preference'])
+            alter=c.get('root_accidental')
+            if type(alter) is int and 1<abs(alter)<=6 and type(c.get('root')) is int:
+                c['root_accidental']=fallback(c['root'],alter<0).alteration
+            preference=c.get('instrument_symbol_preference')
+            if isinstance(preference,(tuple,list)):
+                preference=tuple(preference)
+                if (len(preference)==3 and type(preference[0]) is int and type(preference[2]) is int
+                        and 1<abs(preference[2])<=6):
+                    preference=(*preference[:2],fallback(preference[0],preference[2]<0).alteration)
+                c['instrument_symbol_preference']=preference
             if c.get('quality')=='add9' and 'recognition_disabled' not in c and 'marked' not in c:
                 c['quality']='add2'
                 # Normalize the old close-position alias before materializing
@@ -937,6 +1038,13 @@ class Project:
             # Preserve performed dynamics from the short-lived independent bass
             # setting as explicit MIDI. New generation uses one chord velocity.
             legacy_bass=c.pop('bass_velocity',None)
+            if texture_version==1 and c.get('pattern')=='alberti' and c.get('notes') is None:
+                chord=Chord(**c)
+                old=chord.render_notes(legacy_alberti=True)
+                for note in old:
+                    note.start-=chord.start
+                    if legacy_bass is not None and note.pitch==chord.pitches[0]:note.velocity=legacy_bass
+                c['notes']=[asdict(note) for note in old]
             if legacy_bass is not None:
                 if type(legacy_bass) is not int or not 1<=legacy_bass<=127:
                     raise ValueError('和弦低音力度无效。')
@@ -963,6 +1071,7 @@ class Project:
                                  for item in data.get('drum_patterns', [])]
         legacy_fills={}
         for item in data.get('drum_blocks',[]):
+            item.setdefault('pattern','rock')
             if 'fills' in item:
                 if 'id' not in item:item['id']=uid()
                 legacy_fills[item['id']]=decode_block_fills(item.pop('fills'))
@@ -972,6 +1081,9 @@ class Project:
                                for item in data.get('drum_blocks', [])]
         if 'notation' in data:data['notation'].setdefault('system_gap',12)
         project = cls(**data)
+        if drum_catalog_version==1 and project.drum_blocks:
+            from lingfeng.music.drums import preserve_legacy_drum_catalog
+            preserve_legacy_drum_catalog(project)
         project.validate()
         if drum_phase_version==1:
             from lingfeng.music.drums import migrate_global_phase
@@ -979,6 +1091,8 @@ class Project:
         if legacy_fills:
             migrate_measure_fills(project,legacy_fills)
             project.validate()
+        for code in sorted(custom_codes):
+            restore_quality(code, from_project=True)
         project.rescan_instrument_recognition()
         return project
 

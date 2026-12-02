@@ -4,11 +4,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, patch
 
-from lingfeng.audio.events import AUDITION_CHANNELS
+from lingfeng.audio.events import AUDITION_CHANNELS, DRUM_CHANNEL
+from lingfeng.audio.midi import event_list
 from lingfeng.audio.midi_import import apply_midi, project_from_midi, read_midi
 from lingfeng.audio.transport import Transport
 from lingfeng.music.drums import DrumBlock, DrumHit
-from lingfeng.music.model import Project
+from lingfeng.music.model import Note, Project
 
 
 class DrumMidiTests(unittest.TestCase):
@@ -82,3 +83,48 @@ class DrumMidiTests(unittest.TestCase):
         self.assertEqual(transport.synth.send.call_count,count)
         transport.synth.send.assert_called_with(0x80|ch,36)
         transport.synth=None
+
+    def test_play_revise_and_recording_apply_the_current_drum_filter(self):
+        project = Project(notes=[Note(0, 240, 42, 80)])
+        project.put_drum_block(DrumBlock(0, 960, hits=[DrumHit(0, 36), DrumHit(0, 42)]))
+        full = event_list(project)
+        melody = [event for event in full if event[2] != DRUM_CHANNEL]
+        kick = [event for event in full if event[2] == DRUM_CHANNEL and event[3] == 36]
+        self.assertEqual(len(full), 6)
+        self.assertEqual(len(kick), 2)
+        transport = Transport()
+        transport.router_opener = MagicMock(return_value=MagicMock())
+        self.addCleanup(transport.close)
+        transport.hidden_drum_pitches = frozenset({42})
+        with patch('lingfeng.audio.transport.threading.Thread.start'):
+            transport.play(project, loop=True)
+        self.assertEqual(transport.loop_events, sorted(melody + kick))
+        transport.hidden_drum_pitches = frozenset({36, 42})
+        transport.revise(project)
+        self.assertEqual(transport.pending_revision[0], melody)
+        transport.refresh_recording(project)
+        self.assertEqual(transport.loop_events, melody)
+        transport.hidden_drum_pitches = frozenset()
+        transport.revise(project)
+        self.assertEqual(transport.pending_revision[0], full)
+        transport.refresh_recording(project)
+        self.assertEqual(transport.loop_events, full)
+
+    def test_selected_block_preview_follows_pieces_and_direct_pitch_audition_still_sounds(self):
+        project = Project()
+        block = project.put_drum_block(DrumBlock(0, 960, hits=[DrumHit(0, 36), DrumHit(0, 42)]))
+        transport = Transport()
+        transport.synth = MagicMock()
+        self.addCleanup(transport.close)
+        transport.hidden_drum_pitches = frozenset({42})
+        callbacks = []
+        with patch('lingfeng.audio.transport.QTimer.singleShot',
+                   side_effect=lambda ms, receiver, callback: callbacks.append((ms, callback))):
+            transport.audition_drum_blocks(project, [block])
+            for _, callback in sorted(callbacks, key=lambda item: item[0]):
+                callback()
+            messages = [call.args for call in transport.synth.send.call_args_list]
+            channel = AUDITION_CHANNELS['drums']
+            self.assertEqual([(msg[0], msg[1]) for msg in messages], [(0x90 | channel, 36), (0x80 | channel, 36)])
+            transport.audition([42], role='drums')
+            transport.synth.send.assert_called_with(0x90 | channel, 42, 80)

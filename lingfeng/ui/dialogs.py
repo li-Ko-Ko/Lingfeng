@@ -2,7 +2,9 @@ from lingfeng.platform.i18n import tr
 import copy
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog,QFormLayout,QComboBox,QSpinBox,QDoubleSpinBox,QLineEdit,QDialogButtonBox,QLabel,QVBoxLayout,QHBoxLayout,QPlainTextEdit,QCheckBox,QListWidget,QListWidgetItem,QAbstractItemView,QPushButton,QMessageBox
-from lingfeng.music.model import Note, Chord, PPQ, QUALITIES, PATTERNS, SHARP, MODES, MODE_NAMES_ZH, pitch_name, degree_text
+from lingfeng.music.model import Note, Chord, PPQ, QUALITIES, SHARP, MODES, MODE_NAMES_ZH, pitch_name, degree_text
+from lingfeng.music.quality_catalog import written_quality
+from lingfeng.music.block_accompaniment import PULSES, DEFAULT_BASS_START, DEFAULT_CHORD_START, valid_registers, block_notes
 from lingfeng.platform.chord_preferences import display_context
 
 
@@ -30,6 +32,9 @@ class MarkerDialog(QDialog):
             self.denominator=QComboBox()
             for d in (2,4,8,16):self.denominator.addItem(str(d),d)
             self.denominator.setCurrentIndex(self.denominator.findData(m.denominator));form.addRow(tr('拍号 · 分母'),self.denominator)
+            self.grouping=QLineEdit('+'.join(map(str,m.beat_groups)))
+            self.had_groups=any(project.measures[i].beat_groups for i in (bars or [source]))
+            form.addRow(tr('拍组（分子单位）'),self.grouping)
         bars=bars or [index]
         if not inserting:
             title = {'meter': tr('设置所选小节拍号'), 'key': tr('设置所选小节调号')}
@@ -40,6 +45,23 @@ class MarkerDialog(QDialog):
         info=QLabel(text);info.setWordWrap(True);form.addRow(info)
         buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);form.addRow(buttons);self.setMinimumWidth(360)
+        if kind != 'key':
+            from lingfeng.music.beat_groups import default_groups
+            def update_grouping():
+                n=self.numerator.value()
+                groups=default_groups(n,self.denominator.currentData())
+                self.grouping.setPlaceholderText(tr('自动（{0}）','+'.join(map(str,groups))))
+                parts=[part.strip() for part in self.grouping.text().split('+')]
+                valid=(parts==[''] or all(p.isascii() and p.isdigit() and len(p)<=2 and int(p)>0 for p in parts)
+                       and sum(map(int,parts))==n)
+                buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid and not (inserting and len(project.measures)>=1000))
+            def reset_grouping():
+                self.grouping.clear()
+                update_grouping()
+            self.numerator.valueChanged.connect(reset_grouping)
+            self.denominator.currentIndexChanged.connect(reset_grouping)
+            self.grouping.textChanged.connect(update_grouping)
+            update_grouping()
         if inserting and len(project.measures)>=1000:
             buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False);info.setText(tr('插入后项目不能超过 1000 小节。'))
 
@@ -59,6 +81,8 @@ class MarkerDialog(QDialog):
             settings.update(tonic=self.tonic.currentData(), mode=self.mode.currentData())
         if self.kind != 'key':
             settings.update(numerator=self.numerator.value(), denominator=self.denominator.currentData())
+            if self.had_groups or self.grouping.text().strip():
+                settings['beat_groups']=tuple(map(int,self.grouping.text().split('+'))) if self.grouping.text().strip() else ()
         return settings
 
 
@@ -91,14 +115,45 @@ def chord_edit_defaults(options,legacy=False):
     """Load only musical fields, including partial options from older versions."""
     if not isinstance(options,dict):return {}
     result={}
-    for key,low,high in (('root',0,11),('bass',0,11),('gate',5,100),('velocity',1,127),('octave',-1,2)):
+    for key,low,high in (('root',0,11),('bass',0,11),('gate',5,100),('velocity',1,127)):
         value=options.get(key)
         if type(value) is int and low<=value<=high:result[key]=value
     quality=options.get('quality')
     if isinstance(quality,str) and quality in QUALITIES:result['quality']='add2' if legacy and quality=='add9' else quality
-    pattern=options.get('pattern')
-    if isinstance(pattern,str) and pattern in PATTERNS:result['pattern']=pattern
+    for key in ('bass_rhythm', 'chord_rhythm'):
+        if isinstance(options.get(key),str) and options[key] in PULSES:result[key]=options[key]
+    bass_start=options.get('bass_start',DEFAULT_BASS_START)
+    chord_start=options.get('chord_start',DEFAULT_CHORD_START)
+    if valid_registers(bass_start,chord_start):
+        result.update(bass_start=bass_start,chord_start=chord_start)
     return result
+
+
+class VoiceRegister(QComboBox):
+    """Accept a starting pitch and show the inclusive upper bound alongside it."""
+    def __init__(self, start):
+        super().__init__()
+        from lingfeng.music.model import FLAT
+        self.names={}
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        for pitch in range(21,98):
+            name=pitch_name(pitch)
+            self.addItem(name)
+            self.names[name.casefold()]=pitch
+            self.names[f'{FLAT[pitch%12]}{pitch//12-1}'.casefold()]=pitch
+        self.setCurrentText(pitch_name(start))
+        self.limit=QLabel()
+        self.editTextChanged.connect(self.show_limit)
+        self.show_limit()
+
+    def pitch(self):
+        text=self.currentText().strip().replace('♭','b').replace('♯','#')
+        return self.names.get(text.casefold())
+
+    def show_limit(self):
+        pitch=self.pitch()
+        self.limit.setText('– '+pitch_name(pitch+11) if pitch is not None else '– ?')
 
 
 class ChordDialog(QDialog):
@@ -106,7 +161,8 @@ class ChordDialog(QDialog):
         super().__init__(parent);self.setWindowTitle(tr('编辑和弦'));self.chord=copy.deepcopy(chord);self.project=project
         symbol=None if chord.empty else chord.display_symbol
         self.creating=symbol is None
-        options=chord_edit_defaults(defaults) if self.creating else {}
+        generation=chord_edit_defaults(defaults)
+        options=generation if self.creating else {}
         tonic=project.context_at(chord.start).tonic%12
         root=options.get('root',tonic) if symbol is None else symbol.root%12
         quality=options.get('quality',chord.quality) if symbol is None else symbol.quality
@@ -119,18 +175,10 @@ class ChordDialog(QDialog):
         from lingfeng.music.chord_operations import quality_items
         from lingfeng.platform.chord_preferences import quick_qualities
         self.quality_labels=dict(quality_items())
-        from lingfeng.music.quality_catalog import yue2_lossless_quality
         codes=quick_qualities()
-        legacy_quality=yue2_lossless_quality(quality) is None
-        if legacy_quality and not codes:codes=['']
         if quality not in codes:codes=codes+[quality]
-        for code in codes:self.quality.addItem(self.quality_labels[code],code)
-        current=self.quality.findData(quality)
-        self.quality.setCurrentIndex(current)
-        if legacy_quality and 'quality' not in options:
-            item=self.quality.model().item(current)
-            item.setEnabled(False)
-            item.setToolTip(tr('工程原有和弦，导出 YuE2 时可确认替换。'))
+        for code in codes:self.quality.addItem(self.quality_labels.get(code,written_quality(code)),code)
+        self.quality.setCurrentIndex(self.quality.findData(quality))
         quality_controls=QHBoxLayout()
         quality_controls.addWidget(self.quality,1)
         self.full_quality_button=QPushButton(tr('从完整和弦列表选择…'))
@@ -145,26 +193,25 @@ class ChordDialog(QDialog):
         self.start=QDoubleSpinBox();self.start.setDecimals(4);self.start.setRange(0,(project.end-1)/PPQ);self.start.setSingleStep(.25);self.start.setValue(chord.start/PPQ);self.start.setToolTip(tr('从项目起点 0 开始，以四分音符为单位。'));form.addRow(tr('起点（四分音符）'),self.start)
         self.start.valueChanged.connect(self.update_root_labels);self.update_root_labels()
         self.duration=QDoubleSpinBox();self.duration.setDecimals(4);self.duration.setRange(1/PPQ,project.end/PPQ);self.duration.setSingleStep(.25);self.duration.setValue(chord.duration/PPQ);form.addRow(tr('时长（四分音符）'),self.duration)
-        self.pattern=QComboBox()
-        for code,label in PATTERNS.items():self.pattern.addItem(tr(label),code)
-        from lingfeng.music.rhythm import analyze_performed
-        rhythm=analyze_performed(chord,project);self.recognized_rhythm=rhythm
-        if self.creating:
-            pattern=options.get('pattern',chord.pattern)
-        elif rhythm is not None:
-            pattern=rhythm.pattern
-        else:
-            pattern=chord.pattern if chord.notes is None else 'block'
-        self.pattern.setCurrentIndex(self.pattern.findData(pattern));form.addRow(tr('节奏型'),self.pattern)
-        self.gate=QSpinBox();self.gate.setRange(5,100);self.gate.setValue(options.get('gate',round((rhythm.gate if rhythm else chord.gate)*100)));self.gate.setSuffix('%');form.addRow(tr('发音长度'),self.gate)
+        self.bass_register=VoiceRegister(generation.get('bass_start',DEFAULT_BASS_START))
+        self.chord_register=VoiceRegister(generation.get('chord_start',DEFAULT_CHORD_START))
+        self.bass_rhythm=QComboBox()
+        self.chord_rhythm=QComboBox()
+        for label,register,combo,key in (
+                ('低音节奏与音域',self.bass_register,self.bass_rhythm,'bass_rhythm'),
+                ('和弦节奏与音域',self.chord_register,self.chord_rhythm,'chord_rhythm')):
+            for code,title in PULSES.items():combo.addItem(tr(title),code)
+            combo.setCurrentIndex(combo.findData(generation.get(key,'sustain')))
+            row=QHBoxLayout()
+            row.addWidget(combo,1);row.addWidget(register);row.addWidget(register.limit)
+            form.addRow(tr(label),row)
+        self.gate=QSpinBox();self.gate.setRange(5,100);self.gate.setValue(generation.get('gate',90));self.gate.setSuffix('%');form.addRow(tr('发音长度'),self.gate)
         from lingfeng.platform.chord_preferences import default_velocity
         velocity=options.get('velocity',default_velocity('harmony')) if self.creating else chord.velocity
         self.velocity=QSpinBox();self.velocity.setRange(1,127);self.velocity.setValue(velocity);self.velocity.setToolTip(tr('MIDI 力度（1–127）'));form.addRow(tr('力度'),self.velocity)
-        self.octave=QSpinBox();self.octave.setRange(-1,2);self.octave.setValue(options.get('octave',chord.octave));form.addRow(tr('伴奏八度'),self.octave)
         self.regenerate=QCheckBox(tr('重新生成和弦'));self.regenerate.setChecked(True);form.addRow(self.regenerate)
-        self.pattern.currentIndexChanged.connect(lambda:self.regenerate.setChecked(True))
-        self.regenerate.toggled.connect(self.update_patterns)
-        self.start.valueChanged.connect(self.update_patterns);self.update_patterns()
+        for combo in (self.bass_rhythm,self.chord_rhythm):
+            combo.currentIndexChanged.connect(lambda:self.regenerate.setChecked(True))
         if chord.notes is not None:
             label=QLabel(tr('默认重新生成完整和弦音。取消勾选且根音、性质不变时，保留实际音符编辑。'));label.setWordWrap(True);form.addRow(label)
         self.preview=QLabel();form.addRow(tr('罗马数字 / 和弦名称'),self.preview)
@@ -172,15 +219,20 @@ class ChordDialog(QDialog):
         for combo in [self.root,self.quality,self.bass,self.start,self.duration]:
             signal=combo.currentIndexChanged if isinstance(combo,QComboBox) else combo.valueChanged
             signal.connect(self.update_preview)
-        if rhythm is not None and chord.recognized:self.root.currentIndexChanged.connect(lambda:self.regenerate.setChecked(True))
         self.initial_options=self.options()
+        self.buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept);self.buttons.rejected.connect(self.reject)
+        form.addRow(self.buttons);self.setMinimumWidth(420)
+        self.regenerate.toggled.connect(self.update_preview)
+        for register in (self.bass_register,self.chord_register):
+            register.editTextChanged.connect(self.update_preview)
         self.update_preview()
-        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);form.addRow(buttons);self.setMinimumWidth(340)
 
     def options(self):
         return dict(root=self.root.currentData(),quality=self.quality.currentData(),bass=self.bass.currentData(),
-                    pattern=self.pattern.currentData(),gate=self.gate.value(),velocity=self.velocity.value(),
-                    octave=self.octave.value())
+                    bass_rhythm=self.bass_rhythm.currentData(),chord_rhythm=self.chord_rhythm.currentData(),
+                    bass_start=self.bass_register.pitch(),chord_start=self.chord_register.pitch(),
+                    gate=self.gate.value(),velocity=self.velocity.value())
 
     def choose_full_quality(self):
         from lingfeng.ui.chord_settings_dialog import ChordQualityPickerDialog
@@ -190,7 +242,7 @@ class ChordDialog(QDialog):
         if code is None:return
         index=self.quality.findData(code)
         if index<0:
-            self.quality.addItem(self.quality_labels[code],code)
+            self.quality.addItem(self.quality_labels.get(code,written_quality(code)),code)
             index=self.quality.count()-1
         self.quality.model().item(index).setEnabled(True)
         self.quality.setCurrentIndex(index)
@@ -203,7 +255,7 @@ class ChordDialog(QDialog):
         chord=copy.deepcopy(self.chord)
         options=self.options();initial=self.initial_options
         root,quality,bass=options['root'],options['quality'],options['bass']
-        rebuild=self.regenerate.isChecked() or (self.recognized_rhythm is not None and (root,quality)!=(initial['root'],initial['quality']))
+        rebuild=self.regenerate.isChecked()
         if not rebuild and (self.creating or chord.instrument_analysis is not None):
             # Template values and a symbol derived from the instrument roll are
             # suggestions here. Only fields the user changed should edit MIDI.
@@ -212,21 +264,25 @@ class ChordDialog(QDialog):
             if quality==initial['quality']:quality=chord.quality
         if bass==root:bass=None # Root-position bass keeps the existing project representation.
         symbol_changed=(root,quality,bass)!=(chord.root%12,chord.quality,chord.bass)
-        from lingfeng.platform.rhythm_preferences import enabled as rhythm_recognition_enabled
-        if not rebuild and not rhythm_recognition_enabled():chord.materialize()
+        if not rebuild:chord.materialize()
         if not rebuild and not chord.recognition_disabled:
             if root!=chord.root%12:change_root(chord,root,self.project,regenerate_notes=False)
             if quality!=chord.quality:change_quality(chord,quality,self.project,regenerate_notes=False)
             if bass!=chord.bass:replace_bass(chord,root if bass is None else bass,self.project)
         chord.start=round(self.start.value()*PPQ);chord.duration=round(self.duration.value()*PPQ)
-        for name in ('gate','velocity','octave'):
+        for name in ('gate','velocity'):
             if rebuild or not self.creating or options[name]!=initial[name]:
                 setattr(chord,name,options[name]/100 if name=='gate' else options[name])
         if rebuild or symbol_changed:
+            if root!=chord.root%12:chord.root_accidental=None
             chord.root=48+root;chord.quality=quality;chord.bass=bass;chord.recognized=True
             chord.marked=chord.marked and not rebuild;chord.recognition_disabled=chord.marked
             chord.instrument_symbol_preference=None
-        if rebuild:chord.pattern=self.pattern.currentData();chord.notes=None;chord.custom_rhythm=False
+        if rebuild:
+            chord.bass_unknown=False
+            chord.notes=block_notes(chord,self.project,**{key:options[key] for key in
+                                   ('bass_start','chord_start','bass_rhythm','chord_rhythm')})
+            chord.pattern='block';chord.custom_rhythm=False;chord.bar_aligned=False
         if chord.notes is not None:
             chord.notes=[n for n in chord.notes if n.start<chord.duration]
             for n in chord.notes:n.duration=min(n.duration,chord.duration-n.start)
@@ -243,16 +299,18 @@ class ChordDialog(QDialog):
     def update_preview(self):
         from lingfeng.music.chord_operations import roman_label, contextual_chord_name
         if self.quality.currentIndex()<0:return
+        valid=valid_registers(self.bass_register.pitch(),self.chord_register.pitch())
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid)
+        if not valid:
+            self.preview.setText(tr('低音与和弦音域须各占十二个半音，且不能重叠。'))
+            return
         chord=self.value()
         if hasattr(chord,'_instrument_analysis'):del chord._instrument_analysis
         self.preview.setText(roman_label(self.project,chord,roll=True)+'   '+contextual_chord_name(self.project,chord))
 
-    def update_patterns(self):
-        from lingfeng.music.rhythm import supports
-        tick=round(self.start.value()*PPQ)
-        for i in range(self.pattern.count()):self.pattern.model().item(i).setEnabled(supports(self.pattern.itemData(i),self.project,tick))
-        if self.regenerate.isChecked() and not supports(self.pattern.currentData(),self.project,tick):self.pattern.setCurrentIndex(0)
-
+    def accept(self):
+        if valid_registers(self.bass_register.pitch(),self.chord_register.pitch()):
+            super().accept()
 
 class ChordMarkerDialog(QDialog):
     """A display-only symbol editor; its value contains no MIDI parameters."""

@@ -282,10 +282,14 @@ def self_test(folder):
     panel=window.lyric_panel;panel.start.setValue(1);panel.count.setValue(1);panel.text.setPlainText('这些歌词无法匹配');before=window.project.to_dict();panel.commit();assert window.project.to_dict()==before and not panel.check()
     chord=Chord(0,3840,48,'7',4,notes=[Note(0,3840,k,v) for k,v in [(40,70),(52,85),(55,90),(58,76),(60,88),(64,94)]])
     probe=Project();probe.chords=[chord];before=probe.to_dict();assert analyze_rhythm(chord).pattern=='block' and probe.to_dict()==before
-    repartition_chord(probe,chord.id,0,1920);assert analyze_rhythm(probe.chords[0]).pattern=='block'
-    repartition_chord(probe,chord.id,0,4800);assert {(n.start,n.end) for n in probe.harmony_notes()}=={(0,3840),(3840,4800)}
-    assert {n.pitch:n.velocity for n in probe.harmony_notes()}=={pitch:chord.velocity for pitch in chord.pitches}
-    probe.save(folder/'recognized-rhythm.lfs');assert analyze_rhythm(Project.load(folder/'recognized-rhythm.lfs').chords[0]).pattern=='block'
+    repartition_chord(probe,chord.id,0,1920)
+    cropped=probe.harmony_notes()
+    assert {(n.start,n.end) for n in cropped}=={(0,1920)}
+    repartition_chord(probe,chord.id,0,4800)
+    assert probe.harmony_notes()==cropped
+    assert {n.pitch:n.velocity for n in cropped}=={n.pitch:n.velocity for n in chord.notes}
+    probe.save(folder/'performed-rhythm.lfs')
+    assert Project.load(folder/'performed-rhythm.lfs').harmony_notes()==cropped
     window.switch_workspace('compose');window.melody_window.setFloating(False);window.harmony_window.setFloating(False)
     probe=Project();probe.notes=[Note(0,960,60)];probe.chords=[Chord(0,3840,48,'',4)];window.replace_project(probe)
     roll=window.roll;roll.selected_ids={probe.notes[0].id};roll.edit_target='notes'
@@ -426,7 +430,7 @@ def self_test(folder):
     mixed=Project();mixed.set_markers([1],50,'Dorian',3,4)
     c=Chord(3840,1920,pattern='up');mixed.put_chord(c);c=mixed.chords[0]
     assert moved_chord(mixed,c,0) is None
-    cropped=moved_chord(mixed,c,6240);assert cropped.end==6720 and analyze(cropped,mixed).pattern=='up'
+    cropped=moved_chord(mixed,c,6240);assert cropped.end==6720 and [(n.start,n.pitch) for n in cropped.notes]==[(0,c.notes[0].pitch)]
     assert not supports('bass_chord',mixed,c.start) and supports('up',mixed,c.start)
     sustain=Chord(0,6000);assert ' → ' in roman_label(mixed,sustain) and 'Dorian' in chord_details(mixed,sustain)
     before_notes=[(n.start,n.duration,n.pitch) for n in mixed.harmony_notes()]
@@ -495,7 +499,7 @@ def self_test(folder):
     editor_key(Qt.Key.Key_3,Qt.KeyboardModifier.ShiftModifier);assert not window.grid.triplet
     selected=[c for c in window.project.chords if c.id in r.selected_chords]
     ids={c.id for c in selected};assert can_apply_pattern(window.project,selected,'up')
-    change_chords(window.project,ids,'pattern:up');assert all(analyze(c,window.project).pattern=='up' for c in selected)
+    change_chords(window.project,ids,'pattern:up');assert all(c.notes and c.pattern=='block' for c in selected)
     window.project.chords=[];window.refresh();app.processEvents();lane=window.chord_lane;before=lane.grab().toImage()
     mouse(QEvent.Type.MouseButtonPress,QPoint(180,20),Qt.MouseButton.LeftButton,Qt.MouseButton.LeftButton)
     mouse(QEvent.Type.MouseMove,QPoint(lane.width()-2,40),Qt.MouseButton.NoButton,Qt.MouseButton.LeftButton);assert lane.marquee is not None
@@ -544,7 +548,8 @@ def self_test(folder):
     from lingfeng.music.chord_operations import contextual_chord_name, chord_details
     probe=Project();probe.contexts=[Context(0,probe.end,53,'Ionian')]
     c=Chord(960,1920,62,'m',pattern='quarters');probe.put_chord(c);c=probe.chords[0]
-    change_chords(probe,{c.id},'quality:m7');assert analyze(c,probe).pattern=='quarters' and c.quality=='m7'
+    onsets={n.start for n in c.notes}
+    change_chords(probe,{c.id},'quality:m7');assert {n.start for n in c.notes}==onsets and c.quality=='m7'
     bb=Chord(0,1920,58);assert contextual_chord_name(probe,bb)=='Bb'
     cm=Chord(0,1920,48,'m');assert 'Eb' in chord_details(Project(),cm) and '♭3' in chord_details(Project(),cm)
     from lingfeng.ui.dialogs import ChordDialog
@@ -586,7 +591,7 @@ def self_test(folder):
     from lingfeng.ui.dialogs import ChordDialog
     from lingfeng.music.rhythm import analyze_performed
     assert analyze_performed(probe.chords[0],probe).pattern=='quarters'
-    dialog=ChordDialog(probe.chords[0],probe);assert dialog.regenerate.isChecked() and dialog.pattern.currentData()=='quarters'
+    dialog=ChordDialog(probe.chords[0],probe);assert dialog.regenerate.isChecked() and dialog.chord_rhythm.currentData()=='sustain'
     rebuilt=dialog.value();probe.put_chord(rebuilt);dialog.deleteLater()
     assert {n.pitch%12 for n in probe.chords[0].render_notes()}=={10,2,5} and is_chord_tone(probe,62,320)
     window.show_score_panel('harmony');window.grid.setCurrentIndex(6);window.grid.set_triplet(True)
@@ -724,7 +729,7 @@ def self_test(folder):
     migrated=Project.from_dict(legacy).chords[0]
     assert migrated.quality=='add2' and migrated.notes is None and migrated.pitches==[36,48,50,52,55]
     probe.contexts=[Context(0,probe.end,53)]
-    defaults=dict(root=7,quality='mM7',bass=11,pattern='quarters',gate=70,velocity=82,octave=1)
+    defaults=dict(root=7,quality='mM7',bass=11,bass_start=36,chord_start=60,bass_rhythm='beats',chord_rhythm='offbeat',gate=70,velocity=82)
     dialog=ChordDialog(Chord(3840,1920,notes=[],recognized=False),probe,defaults=defaults)
     assert dialog.root.itemText(0)=='1 · F' and dialog.options()==defaults
     assert (dialog.value().start,dialog.value().duration)==(3840,1920)
@@ -873,8 +878,8 @@ def self_test(folder):
         for combo in (edit.root,edit.bass,capture.tonic,apply_dialog.tonic,manager.tonic):
             assert [combo.itemText(i).split(' · ')[0] for i in range(12)]==wanted.split()
         assert edit.root.currentData()==7 and edit.bass.currentData()==10 and edit.bass.findData(None)==-1
-        assert edit.options()==dict(root=7,quality='m',bass=10,pattern='block',gate=90,velocity=72,octave=0)
-        assert edit.regenerate.isChecked() and edit.octave.value()==0
+        assert edit.options()==dict(root=7,quality='m',bass=10,bass_rhythm='sustain',chord_rhythm='sustain',bass_start=36,chord_start=60,gate=70,velocity=72)
+        assert edit.regenerate.isChecked() and edit.chord_register.limit.text().endswith('B4')
         edit.root.setCurrentIndex(edit.root.findData(5));assert edit.bass.currentData()==5
         edit.bass.setCurrentIndex(edit.bass.findData(9));assert edit.root.currentData()==5 and edit.value().bass==9
         edit.root.setCurrentIndex(edit.root.findData(7));assert edit.bass.currentData()==7 and edit.value().bass is None
@@ -1911,7 +1916,7 @@ def self_test(folder):
     from lingfeng.music.chord_library import built_in_rhythms
     from lingfeng.music.drums import patterns_for
     drum_choices=patterns_for(probe,block.start)
-    assert len(drum_choices)==50 and all(not item.id.startswith('rd:') for item in drum_choices)
+    assert len(drum_choices)==13 and all(not item.id.startswith('rd:') for item in drum_choices)
     assert all(item.id.startswith('native:') for item in built_in_rhythms())
     from lingfeng.music.drum_styles import LESSON_BEATS
     assert set(LESSON_BEATS).issubset({item.id for item in drum_choices})
@@ -2006,9 +2011,9 @@ def self_test(folder):
     report['checks']+=['independent main time view with both rolls floating','complete transport in both floating rolls','individual bidirectional main timeline links','per-window automatic following','manual scrollbar leaving the cursor disables affected following','key height keeps central pitch']
     report['checks']=[item.replace('structure preserves MIDI coverage','structure overwrite preserves uncovered neighbors') for item in report['checks']]
     report['checks']+=['shared chord cards with local floating selection','pattern recognition and extension','structure shrink deletes vacated notes','packed chord clipboard','chord split and merge','fixed positioning line insertion','configurable editor keys']
-    report['checks']+=['note resize overwrites intersections without union','polyphonic overlap paste','score and PDF ignore stale lyric matching','lyric entry still validates onset coverage','immediate pattern recognition after shrink and extension','recognition preserves actual voicing and dynamics','recognized rhythm roundtrip']
+    report['checks']+=['note resize overwrites intersections without union','polyphonic overlap paste','score and PDF ignore stale lyric matching','lyric entry still validates onset coverage','chord shrink crops MIDI and extension adds silence','resize preserves actual voicing and dynamics','performed rhythm roundtrip']
     report['checks']+=['contextual semitone and scale-step keys','diatonic chord movement restores root-position bass','one default chord lane per window','manual chord lane override survives refresh','View reopens the closed independent chord roll','nearest chord lane controls melody highlight','floating melody retains independent chord lane']
-    report['checks']+=['Tab cycles chords without seeking','root semitone command preserves quality and restores bass','bass replacement has no persistent check state','adjacent one-beat chords use full-bar rhythm phase','known patterns rebuild default note attributes','custom patterns retain note metadata on move and resize']
+    report['checks']+=['Tab cycles chords without seeking','root semitone command preserves quality and restores bass','bass replacement has no persistent check state','adjacent one-beat chords use full-bar rhythm phase','generated patterns store explicit MIDI notes','custom patterns retain note metadata on move and resize']
     report['checks']+=['explicit Custom pattern flag roundtrip','fixed transposition locks actual MIDI','applying pattern clears Custom lock','exclusive note and chord selection','stable single and multiple chord menus','timeline menu contains only bar commands','reuse and locate score chord tab without seeking','one-bar block audition','sequential actual chord audition','mixed key and meter PDF export']
     report['checks']+=['new note overwrite preserves outside pieces','moved note overwrite splits destination','chord lane Shift-wheel shares zoom','independent roll coloring switches','owned app windows','shared floating mixer volumes and mutes','floating melody lane toggle survives mounting','transport frames reuse static piano roll layer']
     report['checks']+=['timeline sync binds and unbinds following','optional chord velocity lane','sync action in other options','Q tool toggle','legato MIDI import preserves rearticulation']
@@ -2019,10 +2024,10 @@ def self_test(folder):
     report['checks']+=['ordered cross-mode note degrees','twelve bass replacements','ninth chord fourth inversion','melody track and chord window visibility controls','quantity in bar insertion','selected-note movement keeps visible pitch']
     report['checks']+=['clipboard carries source meter','whole cropped chord can return while selected','locked versus unrecognized pattern labels','bar deletion cuts crossing notes','delete bars in timeline menu']
     report['checks']+=['arrow keys browse without music edits or seeking','Shift+3 toggles shared snap triplets only','batch patterns for same-meter recognized chords','chord marquee scrolls at viewport edge','empty marquee repaints on release']
-    report['checks']+=['plain chord click narrows multiple selection','group drag previews preserve MIDI until release','recognized quarter-block rhythm survives quality edit','scale-spelled chord names and quality-spelled chromatic tones','numbered sharp-only chord dialog root choices','tiny notation artifacts do not create ties or change MIDI']
+    report['checks']+=['plain chord click narrows multiple selection','group drag previews preserve MIDI until release','quality edits preserve performed onsets','scale-spelled chord names and quality-spelled chromatic tones','numbered sharp-only chord dialog root choices','tiny notation artifacts do not create ties or change MIDI']
     report['checks']+=['chord preview overlays neighbor cards and text with matching hit priority']
     report['checks']+=['separate bar and time-ruler bands','ruler drag sets loop without seeking','shared loop independent of bar selection','loop cancellation clears bounds permanently','lower ruler ignores right drag','narrow note gaps position without editing','two-axis middle-button piano-roll pan','bounded shared footer in score mode','chord-tone circles reflect performed MIDI only']
-    report['checks']+=['actual fragment rhythm before regeneration','regenerate chord checked by default','gated bass fragment becomes complete quarter block','docked page grid broadcasts both ways','floating grid does not replace main grid','redocking inherits page grid','auxiliary chord ruler never changes snapping','floating lane position alignment']
+    report['checks']+=['explicit rhythm analysis remains available','regenerate chord checked by default','gated bass fragment regenerates a complete close-position chord','docked page grid broadcasts both ways','floating grid does not replace main grid','redocking inherits page grid','auxiliary chord ruler never changes snapping','floating lane position alignment']
     report['checks']+=['adjacent highlighted chord borders keep a clear gutter at fractional DPI']
     report['checks']=[check.replace('project v5 roundtrip','project v6 roundtrip').replace('joined chord fragments select together','continuous event fragments select together') for check in report['checks']]
     report['checks']+=['silent NC bar coverage','repeated section names remain separate','section export bounds','continuous MIDI across chord regions','continuous event project roundtrip','explicit split cuts only requested onset','PyChord Roman progression generation','chronological progression capture','offline MP3 encoded in runtime','range MIDI export','format-specific PDF versus music ranges','both audio export choices','packaged SoundCard header loads']
@@ -2086,7 +2091,7 @@ def self_test(folder):
                        'exported GM percussion MIDI reproduces every clipped and repeated attack',
                        'independent drum window shows descending GM rows and the project tempo',
                        'the rhythm grid shows each actual occurrence at its absolute project position']
-    report['checks']+=['native preset libraries with 50 drum patterns in common time',
+    report['checks']+=['native preset libraries with 13 Super Simple Drum patterns in common time',
                        'Super Simple Drum lessons and a block-end fill roundtrip through LFS and MIDI',
                        'a last-beat fill outside a partial final measure leaves the groove intact',
                        'the chosen fill replaces original pattern and one-time hits on the covered beat',
@@ -2098,5 +2103,25 @@ def self_test(folder):
                        'Draw writes a hit directly in an empty bar with no block selected',
                        'the Chinese rhythm window keeps English drum names and honors note label controls',
                        'all three new preset managers open through the Tools menu']
+    from lingfeng.music.recognition import recognize_block
+    from lingfeng.music.block_accompaniment import block_notes
+    from lingfeng.music.progression_catalog import MOOD_RECIPES
+    from lingfeng.platform.chord_preferences import DEFAULT_SCAN_RANGES, set_chord_scan_ranges
+    set_chord_scan_ranges(DEFAULT_SCAN_RANGES)
+    names = {c.name for c in recognize_block([36, 60, 62, 64, 67])}
+    assert {'Cadd2', 'Cadd9'} <= names
+    names = {c.name for c in recognize_block([36, 60, 64, 71])}
+    assert {'Cmaj7', 'CM7'} <= names
+    for bass, name in [([38,45], 'Dm'), ([41], 'Dm/F'), ([36,38], 'Dm/?')]:
+        assert recognize_block([*bass, 62, 65, 69])[0].name == name
+    played = block_notes(Chord(0, 3840, 50, 'm'), Project(), bass_rhythm='strong', chord_rhythm='offbeat')
+    assert {n.start for n in played if n.pitch == 38} == {0,1920}
+    assert {n.pitch for n in played if n.start == 480} == {62,65,69}
+    assert len(MOOD_RECIPES) == 9 and len(dict(MOOD_RECIPES)['Bluesy'].split()) == 12
+    report['checks'] += ['written degrees retain distinct names at the same coordinate',
+                         'omitted perfect fifth matches major seventh aliases',
+                         'partitioned bass resolves fifths, inversions and ambiguity',
+                         'independent bass and close-position chord rhythms',
+                         'nine Playground moods including the twelve-bar blues']
     (folder/'result.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     return 0

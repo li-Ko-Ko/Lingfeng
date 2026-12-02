@@ -3,7 +3,6 @@ import copy
 from dataclasses import dataclass
 from lingfeng.music.model import Chord, Note, PATTERNS, QUALITIES, PPQ, uid
 from lingfeng.platform.i18n import tr
-from lingfeng.platform.rhythm_preferences import enabled as rhythm_recognition_enabled
 from lingfeng.platform.chord_preferences import display_context, relative_major_enabled
 
 from lingfeng.music.quality_catalog import QUALITY_LABELS, written_quality
@@ -15,25 +14,25 @@ def set_quality_order(order):
     QUALITY_ORDER[:]=list(dict.fromkeys(q for q in order if isinstance(q,str) and q in QUALITIES))+[q for q in QUALITIES if q not in order]
 
 
-def quality_items():return [(q,(written_quality(q) or 'M')+' · '+tr(QUALITY_LABELS[q])) for q in QUALITY_ORDER]
+def quality_items():
+    from lingfeng.platform.chord_preferences import active_quality_codes
+    active = active_quality_codes()
+    order = dict.fromkeys((*QUALITY_ORDER, *QUALITIES))
+    return [(q,(written_quality(q) or 'M')+' · '+tr(QUALITY_LABELS[q])) for q in order if q in active]
 
 
-def _preserve_compact_notes(chord):
-    """Edit legacy generated MIDI directly while automatic inference is paused."""
-    if chord.notes is None and not rhythm_recognition_enabled():chord.materialize()
+def written_intervals(quality):
+    from lingfeng.music.chord_spelling import QUALITY_DEGREES
+    counts={};result={}
+    for degree,offset in zip(QUALITY_DEGREES[quality],QUALITIES[quality]):
+        occurrence=counts.get(degree,0)
+        counts[degree]=occurrence+1
+        result[degree,occurrence]=offset
+    return result
 
 
 def quality_voicing(chord,value,pitches):
     """Replace written chord degrees while retaining the performed registers."""
-    from lingfeng.music.chord_spelling import QUALITY_DEGREES
-    def written_intervals(quality):
-        # A quality can contain both b9 and #9. Keep each written occurrence
-        # instead of silently dropping a voice in a degree-keyed dictionary.
-        counts={};result={}
-        for degree,offset in zip(QUALITY_DEGREES[quality],QUALITIES[quality]):
-            occurrence=counts.get(degree,0);counts[degree]=occurrence+1
-            result[degree,occurrence]=offset
-        return result
     old=written_intervals(chord.quality);new=written_intervals(value)
     pitches=tuple(sorted(set(pitches)));lowest=min(pitches)
     bass_pc=chord.root%12 if chord.bass is None else chord.bass%12
@@ -58,59 +57,75 @@ def quality_voicing(chord,value,pitches):
     return tuple(sorted(set(result)))
 
 
-def change_quality(chord,value,project=None,regenerate_notes=True):
+def change_quality(chord, value, project=None, regenerate_notes=True, chord_start=60):
+    """Revoice the played upper attacks without deriving an accompaniment pattern."""
+    from lingfeng.platform.chord_preferences import chord_scan_ranges
     if value not in QUALITIES:raise ValueError(tr('无效的和弦性质。'))
-    if chord.quality==value and (value!='add2' or not rhythm_recognition_enabled()):return
-    _preserve_compact_notes(chord)
-    from lingfeng.music.rhythm import analyze_performed, regenerate, Rhythm, clipped_bar_events, bar_grid
-    rhythm=analyze_performed(chord,project) if regenerate_notes else None
-    if chord.recognized and rhythm is not None:
-        candidate=copy.deepcopy(chord);candidate.quality=value;candidate.bass=None
-        result=regenerate(candidate,candidate.start,candidate.end,project,Rhythm(rhythm.pattern,tuple(candidate.pitches),rhythm.gate))
-        if result is not None:
-            voiced=Rhythm(rhythm.pattern,tuple(candidate.pitches),rhythm.gate)
-            result.notes=[Note(t,d,p,result.velocity_for_pitch(p,voiced.pitches)) for t,d,p in clipped_bar_events(voiced,result.duration,bar_grid(result.start,result.end,project))]
-            chord.quality=value;chord.bass=None;chord.pattern=result.pattern;chord.gate=result.gate;chord.notes=result.notes;chord.bar_aligned=result.bar_aligned
-            return
-    old=QUALITIES[chord.quality];new=QUALITIES[value]
-    if chord.notes is not None:
-        lowest=min((n.pitch for n in chord.notes),default=None)
-        bass_pitch=lowest if lowest is not None and chord.bass is not None and lowest%12==chord.bass%12 else None
-        rewritten=[]
-        for note in chord.notes:
-            # A specified bass is a separate voice, not a locked inversion of
-            # the old quality. Keep it while rewriting the upper chord tones.
-            if note.pitch==bass_pitch:rewritten.append(copy.deepcopy(note));continue
-            intervals=[i%12 for i in old];interval=(note.pitch-chord.root)%12
-            if interval not in intervals:rewritten.append(copy.deepcopy(note));continue
-            index=intervals.index(interval)
-            if index>=len(new):continue
-            n=copy.deepcopy(note);n.pitch+=new[index]-old[index];rewritten.append(n)
-        missing={v%12 for v in new}-{(n.pitch-chord.root)%12 for n in rewritten}
-        if rewritten and missing:
-            source=min(rewritten,key=lambda n:(n.start,n.pitch))
-            for interval in sorted(missing):
-                pitch=source.pitch+(chord.root+interval-source.pitch)%12
-                rewritten.append(Note(source.start,source.duration,pitch,chord.velocity))
-        from lingfeng.music.note_operations import union_note
-        chord.notes=[]
-        for n in rewritten:
-            combined,removed=union_note(n,chord.notes);chord.notes=[x for x in chord.notes if x.id not in removed]+[combined]
+    if chord.quality==value:return
+    chord.materialize()
+    old, new = written_intervals(chord.quality), written_intervals(value)
+    if old==new:
+        chord.quality=value
+        return
+    bass_low, bass_high, _, _ = chord_scan_ranges()
+    bass_pc = (chord.root if chord.bass is None else chord.bass) % 12
+    pitches = sorted({note.pitch for note in chord.notes})
+    basses = {pitch for pitch in pitches if bass_low <= pitch <= bass_high}
+    # Compact legacy blocks may have moved both voices by several octaves.
+    if not basses and pitches and pitches[0]%12 == bass_pc:
+        if chord.bass is not None or any(p%12==bass_pc for p in pitches[1:]):
+            basses.add(pitches[0])
+    upper = [p for p in pitches if p not in basses]
+    register = chord_start if all(chord_start <= p < chord_start+12 for p in upper) else min(upper,default=chord_start)
+    register = min(register,97)
+    pulses = {}
+    rewritten = []
+    added = new.keys() - old.keys()
+    for note in chord.notes:
+        if note.pitch in basses:
+            rewritten.append(note)
+            continue
+        interval = (note.pitch-chord.root)%12
+        degree = next((key for key,offset in old.items() if offset%12==interval),None)
+        # In a struck chord the root is a useful duration/velocity reference.
+        if note.start not in pulses or interval==0:
+            pulses[note.start] = note
+        if degree is None:
+            rewritten.append(note)
+        elif degree in new:
+            moved=copy.copy(note);moved.pitch+=new[degree]-old[degree]
+            rewritten.append(moved)
+    for start, source in pulses.items():
+        for key in sorted(added):
+            pitch = register + (chord.root+new[key]-register)%12
+            rewritten.append(Note(start,source.duration,pitch,source.velocity))
+    chord.notes=[]
+    latest={}
+    for note in sorted(rewritten,key=lambda n:(n.start,n.pitch)):
+        previous=latest.get(note.pitch)
+        if previous and previous.start==note.start:
+            previous.duration=max(previous.duration,note.duration)
+            continue
+        if previous and previous.end>note.start:
+            previous.duration=note.start-previous.start
+        chord.notes.append(note)
+        latest[note.pitch]=note
     chord.quality=value
-    replace_bass(chord,chord.root%12,project)
+    if regenerate_notes and basses and chord.bass is not None:
+        replace_bass(chord,chord.root%12,project)
 
 
 def replace_bass(chord,bass,project=None,voicing=None):
     """Replace only the bass voice; a menu action, never a voicing lock."""
     if bass not in range(12):raise ValueError(tr('无效的低音。'))
-    if bass!=(chord.root%12 if chord.bass is None else chord.bass%12):_preserve_compact_notes(chord)
+    if bass!=(chord.root%12 if chord.bass is None else chord.bass%12):chord.materialize()
     if chord.notes:
-        from lingfeng.music.rhythm import analyze
-        rhythm=analyze(chord,project) if voicing is None else None
-        pitches=voicing or (rhythm.pitches if rhythm else sorted({n.pitch for n in chord.notes}))
+        pitches=voicing or sorted({n.pitch for n in chord.notes})
         lowest=min(pitches)
-        upper=min((p for p in pitches if p>lowest),default=lowest+12)
-        target=upper-1-(upper-1-bass)%12
+        upper=min((p for p in pitches if p>lowest),default=109)
+        target=lowest-lowest%12+bass
+        if target>=upper:target-=12
+        if target<21:raise ValueError(tr('变换后的音符超出 88 键范围。'))
         for note in chord.notes:
             if note.pitch==lowest:note.pitch=target
     chord.bass=None if bass==chord.root%12 else bass
@@ -125,22 +140,13 @@ def invert_chord(chord,index,project=None,voicing=None):
 def change_root(chord,target,project=None,regenerate_notes=True):
     """Match the root shortcut/menu: preserve quality, replace the bass by root."""
     if target not in range(12):raise ValueError(tr('无效的和弦根音。'))
-    if target!=chord.root%12 or chord.bass not in (None,chord.root%12):_preserve_compact_notes(chord)
-    from lingfeng.music.rhythm import analyze_performed, regenerate, Rhythm, clipped_bar_events, bar_grid
-    rhythm=analyze_performed(chord,project) if regenerate_notes else None
-    voicing=rhythm.pitches if rhythm else sorted({n.pitch for n in chord.render_notes()})
-    complete=bool(voicing) and {p%12 for p in voicing}>={p%12 for p in chord.pitches}
-    full_voicing=tuple(chord.pitches)
-    delta=(target-chord.root%12+6)%12-6
+    if target!=chord.root%12 or chord.bass not in (None,chord.root%12):chord.materialize()
+    voicing=sorted({n.pitch for n in chord.render_notes()})
+    delta=target-chord.root%12
     if chord.notes is not None:
         for note in chord.notes:note.pitch+=delta
+    if delta:chord.root_accidental=None
     chord.root=48+target;invert_chord(chord,0,project,[p+delta for p in voicing])
-    if rhythm is not None and chord.recognized:
-        result=regenerate(chord,chord.start,chord.end,project,Rhythm(rhythm.pattern,tuple(chord.pitches),rhythm.gate))
-        if result is not None:
-            pitches=tuple(chord.pitches)
-            result.notes=[Note(t,d,p,result.velocity_for_pitch(p,pitches)) for t,d,p in clipped_bar_events(Rhythm(rhythm.pattern,pitches,rhythm.gate),result.duration,bar_grid(result.start,result.end,project))]
-            chord.pattern=result.pattern;chord.gate=result.gate;chord.notes=result.notes;chord.bar_aligned=True
 
 
 def chord_contexts(project,chord,*,roll=False):
@@ -154,11 +160,15 @@ def chord_contexts(project,chord,*,roll=False):
     return [display_context(context) if roll else context]
 
 
-def roman_label(project,chord,flat=False,*,roll=False):
+def roman_label(project,chord,flat=None,*,roll=False):
     # Slash remains reserved for a bass note; arrows mark temporal key changes.
+    if flat is None:flat=chord.flat
+    # The lane and its recognition menu use the written root at the block onset,
+    # even when the Roman numeral is relative to a different tonic.
+    root_context=project.context_at(chord.start) if roll else None
     labels=[]
     for c in chord_contexts(project,chord,roll=roll):
-        label=chord.roman(c.tonic,flat,c.mode)
+        label=chord.roman(c.tonic,flat,c.mode,root_context=root_context)
         if not (roll and relative_major_enabled() and labels and labels[-1]==label):
             labels.append(label)
     return ' → '.join(labels)
@@ -171,7 +181,8 @@ def contextual_chord_name(project,chord,context=None):
     if symbol is None:return tr('未识别')
     context=context or project.context_at(chord.start)
     label=tone_for(symbol.root,context,chord).name+written_quality(symbol.quality)
-    if symbol.bass is not None:label+='/'+tone_for(symbol.bass,context,chord).name
+    if symbol.bass_unknown:label+='/?'
+    elif symbol.bass is not None:label+='/'+tone_for(symbol.bass,context,chord).name
     return label
 
 
@@ -369,12 +380,11 @@ def diatonic_chord(chord,context,steps,project=None):
     quality=next((q for q,t in QUALITIES.items() if {i%12 for i in t}==intervals),None)
     if quality is None:raise ValueError(tr('移动后的和弦性质暂不支持识别。'))
     result=copy.deepcopy(chord)
-    if steps or chord.bass not in (None,chord.root%12):_preserve_compact_notes(result)
-    from lingfeng.music.rhythm import analyze
-    rhythm=analyze(chord,project)
-    voicing=rhythm.pitches if rhythm else sorted({n.pitch for n in chord.render_notes()})
+    if steps or chord.bass not in (None,chord.root%12):result.materialize()
+    voicing=sorted({n.pitch for n in chord.render_notes()})
     if result.notes is not None:
         for n in result.notes:n.pitch=move(n.pitch)
+    if root%12!=chord.root%12:result.root_accidental=None
     result.root=48+root%12;result.quality=quality
     invert_chord(result,0,project,[move(p) for p in voicing])
     if any(not 21<=n.pitch<=108 for n in result.render_notes()):raise ValueError(tr('变换后的音符超出 88 键范围。'))
@@ -389,10 +399,10 @@ def can_move_diatonic(project,chords,steps):
     return True
 
 
-def chord_for_degree(project, old, degree, size):
+def chord_for_degree(project, old, degree, size, generation=None):
     """Build a root-position chord by stacking scale thirds at the region start."""
     from lingfeng.music.note_operations import scale_pitch
-    from lingfeng.music.rhythm import analyze_performed, regenerate
+    from lingfeng.music.block_accompaniment import block_notes
     from lingfeng.platform.chord_preferences import default_velocity
 
     context = project.context_at(old.start)
@@ -405,6 +415,7 @@ def chord_for_degree(project, old, degree, size):
     quality = next(q for q, tones in QUALITIES.items() if tones == intervals)
     chord = copy.copy(old)
     chord.root = 48 + root % 12
+    chord.root_accidental = None
     chord.quality = quality
     chord.bass = None
     chord.notes = None
@@ -414,16 +425,14 @@ def chord_for_degree(project, old, degree, size):
     if old.notes == []:
         chord.velocity = default_velocity('harmony')
 
-    rhythm = analyze_performed(old, project)
-    chord.pattern = rhythm.pattern if rhythm else 'block'
-    chord.gate = rhythm.gate if rhythm else old.gate
-    generated = regenerate(chord, chord.start, chord.end, project, explicit=True)
-    if generated and generated.end == old.end and generated.pcs == chord.pcs:
-        return generated
-    # An arpeggio can be too short to sound every degree, or a legacy region
-    # may span a meter change. A sustained voicing fills the original interval.
     chord.pattern = 'block'
     chord.bar_aligned = False
+    chord.bass_unknown = False
+    generation = generation or {}
+    chord.gate = generation.get('gate', round(old.gate * 100)) / 100
+    layers = {key: generation[key] for key in ('bass_start', 'chord_start', 'bass_rhythm', 'chord_rhythm')
+              if key in generation}
+    chord.notes = block_notes(chord, project, **layers)
     return chord
 
 
@@ -475,7 +484,7 @@ def can_apply_pattern(project,chords,pattern):
     from lingfeng.music.rhythm import supports
     return (bool(chords) and all(c.recognized and not c.recognition_disabled for c in chords)
             and len({signature(project,c.start) for c in chords})==1
-            and all(supports(pattern,project,c.start) for c in chords))
+            and all(supports(pattern,project,c.start,c.end) for c in chords))
 
 
 def set_chord_velocity(chord,value):
@@ -487,14 +496,14 @@ def set_chord_velocity(chord,value):
     return chord
 
 
-def change_chords(project, ids, command):
+def change_chords(project, ids, command, *, generation=None):
     selected=[c for c in project.chords if c.id in ids]
     if command.startswith('degree_chord:'):
         _, degree, size = command.split(':')
         degree, size = int(degree), int(size)
         if degree not in range(1, 8) or size not in (3, 4):
             raise ValueError(tr('和弦音级快捷键参数无效。'))
-        replacements = {c.id: chord_for_degree(project, c, degree, size) for c in selected}
+        replacements = {c.id: chord_for_degree(project, c, degree, size, generation) for c in selected}
         project.chords = [replacements.get(c.id, c) for c in project.chords]
         return
     if command.startswith('recognition_source:'):
@@ -524,7 +533,7 @@ def change_chords(project, ids, command):
             replacements[c.id]=regenerate(c,c.start,c.end,project,Rhythm(pattern,tuple(c.pitches),c.gate),explicit=True)
         for c in selected:
             result=replacements[c.id]
-            c.custom_rhythm=False;c.pattern=result.pattern;c.gate=result.gate;c.bar_aligned=result.bar_aligned;c.notes=result.notes
+            c.custom_rhythm=False;c.pattern='block';c.bar_aligned=False;c.notes=result.notes
         return
     if command=='delete':project.chords=[c for c in project.chords if c.id not in ids];return
     if command.startswith('custom:'):
@@ -551,6 +560,7 @@ def change_chords(project, ids, command):
             c.materialize();c.custom_rhythm=True
             for n in c.notes:n.pitch+=delta
             if not c.marked:
+                if delta%12:c.root_accidental=None
                 c.root=48+(c.root+delta)%12
                 if c.bass is not None:c.bass=(c.bass+delta)%12
         return
@@ -558,7 +568,7 @@ def change_chords(project, ids, command):
     c=selected[0]
     if c.recognition_disabled or not c.recognized:return
     kind,value=command.split(':',1)
-    if kind=='quality':change_quality(c,value,project)
+    if kind=='quality':change_quality(c,value,project,chord_start=(generation or {}).get('chord_start',60))
     elif kind=='root':
         change_root(c,int(value),project)
     elif kind=='bass':replace_bass(c,int(value),project)

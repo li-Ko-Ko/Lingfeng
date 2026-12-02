@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QWidget, QFrame, QHBoxLayout, QVBoxLayout, QPushB
     QLabel, QToolButton, QMenu, QSizePolicy, QCheckBox, QSlider, QSpinBox, QAbstractSpinBox)
 
 from lingfeng.platform.i18n import tr
-from lingfeng.ui.controls import SizeControl, IconButton
+from lingfeng.ui.controls import TempoControl, IconButton
 
 
 class FloatingPane(QFrame):
@@ -114,7 +114,9 @@ class RollTransport(QWidget):
         self.loop=QCheckBox(tr('循环选区'));self.loop.setChecked(owner.loop.isChecked());self.loop.toggled.connect(owner.loop.setChecked);row.addWidget(self.loop)
         self.follow=QCheckBox(tr('跟随播放游标'));self.follow.setChecked(True);self.follow.setToolTip(tr('勾选时定位到当前游标，播放时继续跟随。已同步的窗口共用跟随设置。'));row.addWidget(self.follow)
         self.follow.clicked.connect(lambda checked:owner.locate_follow_cursor(checked,self.follow))
-        self.bpm=SizeControl(owner.project.bpm,20,300);self.bpm.setSuffix(' BPM');self.bpm.setFixedWidth(108);self.bpm.valueChanged.connect(owner.set_bpm);row.addWidget(self.bpm)
+        self.tempo_control = TempoControl(owner)
+        self.bpm = self.tempo_control.rate
+        row.addWidget(self.tempo_control)
         self.options=IconButton('options');self.options.setToolTip(tr('其它选项'));self.options.setAccessibleName(tr('其它选项'));self.options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup);self.options.setMenu(QMenu(self.options));row.addWidget(self.options)
 
 

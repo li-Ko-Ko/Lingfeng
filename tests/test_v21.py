@@ -12,11 +12,22 @@ from lingfeng.music.note_operations import repartition_chord, resize_chord
 from lingfeng.music.rhythm import analyze, regenerate
 from lingfeng.ui.main_window import MainWindow
 from lingfeng.ui.keybindings import normalized
-from tests.music_reference import bar_events as reference
+from tests.music_reference import bar_events as reference, project_for_pattern
 
 APP=QApplication.instance() or QApplication([])
 def signature(notes):return sorted((n.start,n.duration,n.pitch,n.velocity) for n in notes)
 class MusicTests(unittest.TestCase):
+    def test_alternating_offbeat_uses_last_eighth_in_three_plus_three(self):
+        project = Project()
+        project.set_markers([0], 48, 'Ionian', 6, 8)
+        chord = Chord(0, 3*960, pattern='alternating_offbeat', gate=1)
+        generated = regenerate(chord, 0, chord.end, project)
+        notes = generated.render_notes()
+        self.assertEqual(sorted({n.start for n in notes}), [0, 960, 1440, 2400])
+        self.assertEqual([(n.start, n.duration) for n in notes if n.pitch < 48], [(0, 1440), (1440, 1440)])
+        self.assertEqual({(n.start, n.duration) for n in notes if n.pitch >= 48}, {(960, 480), (2400, 480)})
+        self.assertEqual(signature(notes), reference(chord, project, 0, chord.end))
+
     def test_root_and_diatonic_commands_keep_cropped_arpeggio_without_invented_bass(self):
         for command in ('root_step:1','diatonic:1','inversion:0','inversion:2'):
             p=Project();p.put_chord(Chord(480,480,48,'',4,pattern='up'))
@@ -50,7 +61,7 @@ class MusicTests(unittest.TestCase):
     def test_every_pattern_crops_full_bars_at_both_edges_and_mixed_meters(self):
         for pattern in PATTERNS:
             for mixed in (False,True):
-                p=Project()
+                p=project_for_pattern(pattern)
                 if mixed:p.set_markers([0],48,'Ionian',3,4);p.set_markers([1],48,'Ionian',6,8)
                 c=Chord(0,3840,48,'7',4,pattern=pattern,gate=.73,velocity=83)
                 for a,b in ((960,2880),(1200,6240),(2880,7680)):
@@ -58,7 +69,7 @@ class MusicTests(unittest.TestCase):
                         from lingfeng.music.rhythm import supports
                         from lingfeng.music.meter import region_at
                         result=regenerate(c,a,b,p)
-                        if not supports(pattern,p,c.start) or not supports(pattern,p,a):
+                        if not supports(pattern,p,c.start,c.end) or not supports(pattern,p,a):
                             self.assertIsNone(result);continue
                         stop=min(b,region_at(p,a)[1])
                         self.assertEqual(signature(result.render_notes()),reference(c,p,a,stop));self.assertEqual(analyze(result,p).pattern,pattern)

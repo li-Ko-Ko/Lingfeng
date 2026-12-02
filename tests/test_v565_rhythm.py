@@ -32,8 +32,13 @@ def expected(p, start, end, pitches, velocity):
     for bar, origin in zip(p.measures, p.starts):
         beat = 4 * PPQ // bar.denominator
         voices = [(origin, bar.ticks, pitches[0])]
-        voices.extend((origin + i * beat, beat, pitch)
-                      for i in range(bar.numerator) for pitch in pitches[1:])
+        n=bar.numerator
+        groups=bar.beat_groups or ((3,)*(n//3) if n>=6 and n%3==0 else
+                                  (2,)*((n-3)//2)+(3,) if n in (5,7) and bar.denominator>=8 else (1,)*n)
+        position=origin
+        for group in groups:
+            voices.extend((position,group*beat,pitch) for pitch in pitches[1:])
+            position+=group*beat
         for t, length, pitch in voices:
             left, right = max(start, t), min(end, t + length)
             if left < right:result.append((left, right - left, pitch, velocity))

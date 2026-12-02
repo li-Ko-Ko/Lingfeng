@@ -3,7 +3,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QColorDialog, QDialog, QDialogButtonBox,
-    QHBoxLayout, QHeaderView, QLabel, QMenu, QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+    QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
     QVBoxLayout,
 )
 
@@ -63,6 +63,48 @@ class ThumbnailPiecesMenu(QMenu):
         if event.key()==Qt.Key.Key_Space and action and action.isCheckable():
             action.trigger();event.accept();return
         super().keyPressEvent(event)
+
+
+class ThumbnailPiecesDialog(QDialog):
+    def __init__(self, owner):
+        super().__init__(owner)
+        from lingfeng.music.percussion import KIT_LABELS
+        from lingfeng.ui.drum_roll import kit_name
+
+        self.setWindowTitle(tr('节奏块缩略图鼓件'))
+        layout = QVBoxLayout(self)
+        self.pieces = QListWidget()
+        self.pieces.setAccessibleName(self.windowTitle())
+        self.pieces.setItemDelegate(PieceCheckDelegate(self.pieces))
+        layout.addWidget(self.pieces)
+        standard = range(35, 35 + len(KIT_LABELS))
+        pitches = sorted(set(standard).union(owner.drum_lane.thumbnails().pitches))
+        self.other_hidden = owner.thumbnail_hidden_pitches.difference(pitches)
+        self.items = {}
+        for pitch in pitches:
+            label = f'{kit_name(pitch)} · {pitch}' if pitch in standard else kit_name(pitch)
+            item = QListWidgetItem(label, self.pieces)
+            item.setCheckState(Qt.CheckState.Unchecked if pitch in owner.thumbnail_hidden_pitches else Qt.CheckState.Checked)
+            self.items[pitch] = item
+
+        kinds = QDialogButtonBox.StandardButton
+        buttons = QDialogButtonBox(kinds.Ok | kinds.Cancel | kinds.RestoreDefaults)
+        buttons.button(kinds.RestoreDefaults).setText(tr('恢复默认设置'))
+        buttons.button(kinds.RestoreDefaults).clicked.connect(self.restore_defaults)
+        buttons.button(kinds.Ok).setText(tr('确定'))
+        buttons.button(kinds.Cancel).setText(tr('取消'))
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def restore_defaults(self):
+        from lingfeng.ui.drum_thumbnail import DEFAULT_THUMBNAIL_PITCHES
+        self.other_hidden = set(range(128)).difference(self.items)
+        for pitch, item in self.items.items():
+            item.setCheckState(Qt.CheckState.Checked if pitch in DEFAULT_THUMBNAIL_PITCHES else Qt.CheckState.Unchecked)
+
+    def hidden_pitches(self):
+        return self.other_hidden | {pitch for pitch, item in self.items.items() if item.checkState() == Qt.CheckState.Unchecked}
 
 
 class RhythmGuideDialog(QDialog):

@@ -6,19 +6,115 @@ import unittest
 from unittest.mock import patch
 
 from lingfeng.audio.midi import event_list
-from lingfeng.music.model import Chord, Note, Project, QUALITIES
+from lingfeng.music.model import Chord, Context, MODES, Note, Project, QUALITIES
 from lingfeng.music.chord_operations import (
     can_apply_pattern, can_merge_chords, can_move_diatonic, change_chords,
     compact_chord_details, contextual_chord_name, merge_chords, move_chords, roman_label, split_at_position,
 )
 from lingfeng.music.meter import rescan_chord
 from lingfeng.music.note_operations import resize_chord
-from lingfeng.music.recognition import recognize, set_marker, set_recognition_disabled, update_symbol
+from lingfeng.music.recognition import (
+    candidate_label, chord_candidates, choose_chord_candidate, current_chord_candidate,
+    recognize, set_marker, set_recognition_disabled, update_symbol,
+)
 from lingfeng.music.rhythm import ALTERNATING, Rhythm, analyze, analyze_performed, extend, regenerate
 
 
 def events(chord):
     return [(n.id,n.event_id,n.start,n.duration,n.pitch,n.velocity) for n in chord.render_notes()]
+
+
+class EnharmonicRecognitionTests(unittest.TestCase):
+    def test_every_candidate_root_and_slash_bass_use_single_accidentals(self):
+        from lingfeng.music.progressions import resolve
+        from lingfeng.platform.chord_preferences import display_context
+        project=Project()
+        for tonic in range(48,60):
+            for mode in MODES:
+                context=Context(0,project.end,tonic,mode)
+                project.contexts=[context]
+                for root in range(12):
+                    pitches=(48+root,52+root,43+root)
+                    choices=[c for c in recognize(pitches,context=context) if c.root==root and c.quality=='']
+                    self.assertTrue(choices)
+                    for c in choices:
+                        self.assertIn(c.root_accidental,(-1,0,1))
+                        chord=Chord(0,960,c.root,c.quality,c.bass,root_accidental=c.root_accidental)
+                        self.assertNotRegex(contextual_chord_name(project,chord),r'##|bb')
+                        for reference in (context,display_context(context)):
+                            roman=chord.roman(reference.tonic,mode=reference.mode)
+                            self.assertNotRegex(roman,r'♯♯|♭♭')
+                            actual=resolve(roman,reference.tonic)
+                            self.assertEqual((actual.root%12,actual.bass),(root,c.bass))
+
+    def test_old_multiple_accidentals_migrate_without_changing_pitches(self):
+        project=Project(chords=[Chord(0,3840,50,'m')])
+        payload=project.to_dict()
+        payload['chords'][0].update(root_accidental=2,instrument_symbol_preference=[4,'',-2])
+        restored=Project.from_dict(payload)
+        chord=restored.chords[0]
+        self.assertEqual((chord.name,chord.root_accidental,chord.instrument_symbol_preference),('Dm',0,(4,'',0)))
+        self.assertEqual(events(chord),events(project.chords[0]))
+        for value in (-2,2):
+            chord.root_accidental=value
+            with self.assertRaises(ValueError):restored.validate()
+
+    def test_written_root_survives_round_trip_and_keeps_generated_pattern(self):
+        chord=Chord(0,3840,58,pattern='quarters')
+        project=Project(chords=[chord])
+        project.set_context([(0,project.end)],tonic=53)
+        choices=[c for c in chord_candidates(chord,project) if c.quality=='']
+        self.assertEqual([candidate_label(project,chord,c) for c in choices],['IV · Bb','♯III · A#'])
+        before=events(chord)
+        choose_chord_candidate(project,chord,choices[1])
+        self.assertIsNone(chord.notes)
+        self.assertEqual(events(chord),before)
+        restored=Project.from_dict(project.to_dict())
+        saved=restored.chords[0]
+        self.assertEqual(current_chord_candidate(restored,saved),choices[1])
+        self.assertEqual((contextual_chord_name(restored,saved),saved.roman(53)),('A#','♯III'))
+        self.assertEqual(chord_candidates(saved,restored)[0],choices[0])
+
+    def test_diatonic_root_precedes_chromatic_bass_at_block_key(self):
+        project=Project()
+        second=project.starts[1]
+        project.set_context([(second,project.end)],tonic=53)
+        # Bb-Db-E-G, with Bb in the bass: Bb is chromatic in C and diatonic in F.
+        for start,tonic_name in [(0,'E'),(second,'Bb')]:
+            chord=Chord(start,960,notes=[Note(0,960,p) for p in (46,49,52,55,58)])
+            rescan_chord(project,chord)
+            self.assertEqual(contextual_chord_name(project,chord).split('dim')[0],tonic_name)
+
+    def test_combined_source_keeps_adopted_spelling_separate_from_diatonic_order(self):
+        chord=Chord(0,3840,notes=[Note(0,960,p) for p in (46,50,58)],include_instrument_in_recognition=True)
+        project=Project(chords=[chord],instrument_notes=[Note(0,960,53)])
+        project.set_context([(0,project.end)],tonic=53)
+        project.rescan_instrument_recognition()
+        choices=chord_candidates(chord,project)
+        self.assertEqual(choices[0].name,'Bb')
+        selected=next(c for c in choices if c.name=='A#')
+        choose_chord_candidate(project,chord,selected)
+        restored=Project.from_dict(project.to_dict())
+        self.assertEqual(chord_candidates(restored.chords[0],restored)[0].name,'Bb')
+        self.assertEqual(current_chord_candidate(restored,restored.chords[0]),selected)
+        self.assertEqual(restored.chords[0].roman(53),'♯III')
+
+    def test_key_edit_updates_automatic_analysis_and_respects_explicit_choice(self):
+        project=Project()
+        chord=Chord(0,960,notes=[Note(0,960,p) for p in (46,49,52,55,58)])
+        project.chords=[chord]
+        project.set_context([(0,project.end)],tonic=53)
+        self.assertEqual(chord.root%12,10)
+        before=project.to_dict()
+        project.contexts[0].tonic=48
+        project.rescan_changed_harmony(before)
+        self.assertEqual(chord.root%12,4)
+        selected=next(c for c in chord_candidates(chord,project) if c.name=='A#dim7')
+        choose_chord_candidate(project,chord,selected)
+        before=project.to_dict()
+        project.set_context([(0,project.end)],tonic=53)
+        project.rescan_changed_harmony(before)
+        self.assertEqual(current_chord_candidate(project,chord),selected)
 
 
 class RecognitionSwitchTests(unittest.TestCase):
@@ -77,7 +173,7 @@ class RecognitionSwitchTests(unittest.TestCase):
         self.assertFalse(chord.marked)
         self.assertFalse(chord.recognition_disabled)
         self.assertTrue(chord.recognized)
-        self.assertEqual(chord.name,'C6')
+        self.assertEqual(chord.name,'C6/?')
         self.assertEqual(events(chord),before)
         self.assertEqual(analyze(chord,project).pattern,'block')
 
@@ -256,7 +352,7 @@ class ChordMarkerTests(unittest.TestCase):
 
 
 class ExpandedAlternatingTests(unittest.TestCase):
-    def test_every_quality_keeps_its_supplied_tones_symbol_and_alternating_pattern(self):
+    def test_rescanning_alternating_midi_preserves_pitches_and_events(self):
         for quality in QUALITIES:
             for pattern in ALTERNATING:
                 with self.subTest(quality=quality,pattern=pattern):
@@ -268,7 +364,7 @@ class ExpandedAlternatingTests(unittest.TestCase):
                     rescan_chord(project,chord)
                     self.assertEqual(chord.quality,quality)
                     self.assertTrue(chord.recognized)
-                    self.assertEqual(analyze(chord,project).pattern,pattern)
+                    self.assertEqual(chord.pattern,'block')
                     self.assertEqual(events(chord),before)
 
     def test_omitted_fifth_repeats_root_bass_instead_of_inserting_natural_fifth(self):

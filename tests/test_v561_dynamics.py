@@ -17,6 +17,7 @@ from lingfeng.music.rhythm import ALTERNATING, analyze, extend, regenerate
 from lingfeng.platform import chord_preferences as preferences
 from lingfeng.platform.preferences import load_preferences, save_preferences
 from lingfeng.ui.velocity_dialog import DynamicsSettingsDialog
+from tests.music_reference import project_for_pattern
 
 APP=QApplication.instance() or QApplication([])
 ROOT=Path(__file__).resolve().parents[1]
@@ -41,7 +42,7 @@ class ChordDynamicsTests(unittest.TestCase):
     def test_regeneration_and_extending_use_common_dynamics(self):
         for pattern in PATTERNS:
             with self.subTest(pattern=pattern):
-                project=Project();chord=Chord(0,3840,pattern=pattern,velocity=93)
+                project=project_for_pattern(pattern);chord=Chord(0,3840,pattern=pattern,velocity=93)
                 generated=regenerate(chord,0,7680,project)
                 self.assertIsNotNone(generated)
                 self.assertEqual(analyze(generated,project).pattern,pattern)
@@ -73,9 +74,9 @@ class ChordDynamicsTests(unittest.TestCase):
                     project.validate()
 
     def test_cropped_patterns_change_every_performed_voice(self):
-        project=Project()
         for pattern in PATTERNS:
             with self.subTest(pattern=pattern):
+                project=project_for_pattern(pattern)
                 chord=regenerate(Chord(0,3840,pattern=pattern,velocity=94),300,3100,project)
                 before=geometry(chord);set_chord_velocity(chord,51)
                 self.assertEqual(geometry(chord),before)
@@ -102,7 +103,7 @@ class ChordDynamicsTests(unittest.TestCase):
     def test_old_generated_bass_override_migrates_to_explicit_notes_without_midi_changes(self):
         for pattern in PATTERNS:
             with self.subTest(pattern=pattern):
-                project=Project();project.chords=[Chord(0,3840,pattern=pattern,velocity=94)]
+                project=project_for_pattern(pattern);project.chords=[Chord(0,3840,pattern=pattern,velocity=94)]
                 old=project.to_dict();old['chords'][0]['bass_velocity']=47
                 expected=copy.deepcopy(project);chord=expected.chords[0];chord.materialize()
                 for note in chord.notes:

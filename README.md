@@ -4,7 +4,9 @@
 
 Lingfeng is a Windows app for pop songwriting and numbered notation (jianpu). Write vocal and instrumental melodies, arrange chords and drums, add lyrics, and export a score or tracks for further production in a DAW.
 
-## Windows 免安装版 / Windows portable
+**当前源码 / Current source · 0.72.1**　[从源码运行 / Run from source](#从源码运行--run-from-source)
+
+## Windows 免安装版 / Windows portable · 0.68.1
 
 [**下载伶风 0.68.1 · Windows x64 ZIP / Download portable ZIP**](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.68.1/Lingfeng-0.68.1-Windows-x64.zip) · [SHA-256](https://github.com/li-Ko-Ko/Lingfeng/releases/download/v0.68.1/Lingfeng-0.68.1-Windows-x64.zip.sha256) · [发行说明 / Release notes](https://github.com/li-Ko-Ko/Lingfeng/releases/tag/v0.68.1)
 
@@ -12,15 +14,19 @@ Lingfeng is a Windows app for pop songwriting and numbered notation (jianpu). Wr
 
 Extract the entire ZIP, open the `Lingfeng` folder and run `Lingfeng.exe`. The app includes six sound packs and runs without a Python installation. To move it, copy the whole folder.
 
-## 界面预览 / Screenshots
+## 0.72.1 使用截图 / Screenshots
 
 **编曲 / Arrangement** — 在钢琴卷帘编辑旋律，对照下方的和弦与节奏。Edit the melody in the piano roll with the chords and rhythm in view.
 
-![伶风 0.68.1 编曲工作区 / Lingfeng arrangement workspace](docs/screenshots/arrangement-0.68.1.png)
+![伶风 0.72.1 编曲工作区 / Lingfeng arrangement workspace](docs/screenshots/arrangement-0.72.1.png)
+
+**和弦快捷编辑 / Chord editing** — 右键和弦块，选择「编辑和弦」。图中的 F 大三和弦让低音落在强拍，上方和弦落在反拍。Right-click a chord block and choose **Edit chord**. Here the bass plays on strong beats and the F major chord answers on the offbeats.
+
+![伶风 0.72.1 和弦快捷编辑中的低音与和弦设置 / Bass and chord settings in the chord editor](docs/screenshots/accompaniment-0.72.1.png)
 
 **简谱 / Numbered notation** — 同一首内置演示《山色与回声》的立体简谱，显示音级、和弦与歌词。The same built-in demo in spatial jianpu, with scale degrees, chords and lyrics.
 
-![伶风 0.68.1 简谱工作区 / Lingfeng numbered notation workspace](docs/screenshots/score-0.68.1.png)
+![伶风 0.72.1 简谱工作区 / Lingfeng numbered notation workspace](docs/screenshots/score-0.72.1.png)
 
 ## 开始创作 / Getting started
 
@@ -36,11 +42,11 @@ Starting with 0.68.1, launching Lingfeng opens a blank project. To resume a save
 
 Drag one file from File Explorer onto the main window or a floating editor. A `.lfs` or `.leadsheet` file opens the project. Drop an ABC, MIDI or MusicXML file to choose the tracks and the bar where you want to insert them. Drop a local sound pack ZIP and confirm to install it.
 
-## 0.67.0 功能亮点 / 0.67.0 highlights
+## 从 0.68.1 到 0.72.1 / Since 0.68.1
 
-- **和弦识别 / Chord recognition** — 支持 Tsumugi-Chords 的 62 种和弦性质和 Harte 写法，保留扩展音、省略音和指定低音。在「工具 → 管理和弦」可查看内置别名并添加自定义别名。 / Recognizes 62 Tsumugi-Chords qualities and Harte notation, including extensions, omissions and specified bass notes. View built-in aliases and add your own under Tools → Manage chords.
-- **调式与音级显示 / Modes and scale degrees** — 支持 SheetSage2-Refined 的九种调式，包括洛克里亚、和声小调及弗里吉亚属调式。卷帘默认以关系大调显示音级和罗马数字，小节栏和调内音颜色仍反映实际调式。 / Supports the nine SheetSage2-Refined modes, including Locrian, harmonic minor and Phrygian dominant. The rolls use the relative major for scale degrees and Roman numerals by default. The bar ruler and in-key colors follow the actual mode.
-- **ABC 导入 / ABC import** — 导入 SheetSage 谱中的调性、转调、小节内的段落起点和带扩展音的和弦。 / Import SheetSage key changes, section markers within bars, and chord symbols with extensions.
+- **短小节与 MIDI / Short bars and MIDI** — 在时间轴上悬停可查看短小节的实际时长。将含弱起或中途短小节的工程导出到 DAW 时，后续小节仍从原来的位置开始。 / Hover over a short bar to see its duration. MIDI export preserves the start of the following bar, including after a pickup or a shortened bar mid-song.
+- **和弦伴奏 / Chord accompaniment** — 在快捷编辑中分别设置低音和和弦的节奏与起始音，再到卷帘微调生成的音符。和弦库收录 87 个音级公式和 146 个名称。 / Set the rhythm and starting pitch for the bass and chord parts independently, then edit the generated notes in the piano roll. The chord library includes 87 formulas and 146 names.
+- **拍组与预设 / Beat groups and presets** — 可将 5/8 小节分为 2+3 或 3+2，并在卷帘和简谱中对照拍线。选和弦进行或鼓型时，可按拍号与来源筛选。 / Group a 5/8 bar as 2+3 or 3+2 and see the beat divisions in the piano roll and score. Filter chord progressions and drum patterns by meter and source.
 
 ## 创作与制谱 / Songwriting and engraving
 
@@ -61,7 +67,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-若要重建带音源的独立版，先下载并准备 Greg Sullivan 电钢琴，再执行构建。程序位于 `dist/0.68.1/Lingfeng/`。 / To rebuild the standalone app with its bundled sounds, prepare the Greg Sullivan electric pianos first, then run the build. The output is `dist/0.68.1/Lingfeng/`.
+若要重建带音源的独立版，先下载并准备 Greg Sullivan 电钢琴，再执行构建。程序位于 `dist/0.72.1/Lingfeng/`。 / To rebuild the standalone app with its bundled sounds, prepare the Greg Sullivan electric pianos first, then run the build. The output is `dist/0.72.1/Lingfeng/`.
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/build_piano_packs.py --pack electric --download

@@ -3,7 +3,7 @@ from lingfeng.platform.i18n import tr
 import copy
 import math
 import time
-from fractions import Fraction
+from lingfeng.music.beat_groups import beat_label, beat_line_ticks, meter_label, ruler_spans
 from bisect import bisect_left, bisect_right
 from PySide6.QtCore import Qt, QRectF, QPointF, QPoint, QLineF, Signal, QTimer, QEvent
 from PySide6.QtGui import QPainter, QPen, QColor, QFont, QFontMetrics, QKeySequence,QPainterPath,QAction,QActionGroup,QWheelEvent,QPixmap
@@ -15,8 +15,6 @@ from lingfeng.ui.painting import cached_layer, roll_view_key, time_view_key
 from lingfeng.music.model import PPQ, MODES, COLORS, BACKGROUND_COLORS, NOTE_COLORS, Note, PATTERNS, degree_text, spelling, pitch_name, merge_ranges
 from lingfeng.music.note_operations import can_join, can_split, resize_chord
 from lingfeng.music.chord_operations import roman_label, chord_details, contextual_chord_name
-from lingfeng.music.rhythm import label as rhythm_label, analyze as analyze_rhythm
-from lingfeng.platform.rhythm_preferences import enabled as rhythm_recognition_enabled
 from lingfeng.ui.timeline import TimelineGesture, RULER_TIME_H
 from lingfeng.ui.block_click import BlockClickAudition
 from lingfeng.ui.rhythm_guides import paint_rhythm_guides
@@ -313,7 +311,7 @@ class ChordLane(QWidget):
         self.paint_offset=self.offset()
         try:
             preview=(self.preview.id,self.preview.start,self.preview.end) if self.preview else None
-            key=(time_view_key(e),self.paint_offset,preview,str(self.marquee),frozenset(e.selected_chords),e.hovered_chord,e.selected_chord,self.velocity_visible,self.aux_ruler_scale,rhythm_recognition_enabled())
+            key=(time_view_key(e),self.paint_offset,preview,str(self.marquee),frozenset(e.selected_chords),e.hovered_chord,e.selected_chord,self.velocity_visible,self.aux_ruler_scale)
             cached_layer(self,p,key,self.paint_content)
             p.setClipRect(KEY_W,0,self.width()-KEY_W,self.height());p.setRenderHint(QPainter.RenderHint.Antialiasing)
             if e.anchor_tick is not None:
@@ -388,7 +386,7 @@ class ChordLane(QWidget):
         if details:
             p.setFont(QFont('Microsoft YaHei',8));p.setPen(paint_color('#65827D'))
             subtitle=QRectF(title.left(),title.bottom()+1,visible.right()-5-title.left(),CHORD_SUBTITLE_HEIGHT)
-            detail=tr('无和弦') if info.empty else ' · '.join(filter(None,(contextual_chord_name(project,info),rhythm_label(info,project))))
+            detail=tr('无和弦') if info.empty else contextual_chord_name(project,info)
             if marked and visible.width()<100:detail=tr('手动标记')+' · '+detail
             p.drawText(subtitle,Qt.AlignmentFlag.AlignVCenter,p.fontMetrics().elidedText(detail,Qt.TextElideMode.ElideRight,max(0,int(subtitle.width()))))
         p.restore()
@@ -404,16 +402,18 @@ class ChordLane(QWidget):
         if not self.aux_ruler_scale:return
         project=self.editor.project;left=self.tick_at(KEY_W);right=self.tick_at(self.width())
         for bar in range(project.measure_at(left),project.measure_at(right)+1):
-            a,b=project.starts[bar:bar+2];beat=PPQ*4//project.measures[bar].denominator
-            step=b-a if self.aux_ruler_scale=='bar' else max(1,round(beat*self.aux_ruler_scale))
-            first=a+max(0,(left-a)//step)*step
-            for tick in range(first,b,step):
+            a,b=project.starts[bar:bar+2]
+            spans=ruler_spans(project,bar,a)
+            scale=self.aux_ruler_scale
+            ticks=(a,) if scale=='bar' else (
+                t for i,(s,e) in enumerate(spans) if i % max(1,int(scale)) == 0
+                for t in range(s,min(b,e),max(1,round((e-s)*min(1,scale)))))
+            heads={s for s,_ in spans}
+            for tick in ticks:
                 if tick>right:break
                 x=self.x_at(tick)
                 if x<KEY_W:continue
-                whole,remainder=divmod(tick-a,beat);major=tick==a
-                label=f'{bar+1}.{whole+1}'+(f'+{Fraction(remainder,beat)}' if remainder else '')
-                yield x,14 if major else 9 if not remainder else 5,label
+                yield x,14 if tick==a else 9 if tick in heads else 5,beat_label(bar,spans,tick)
 
     def paint_aux_ruler(self,p,overlay=None):
         if not self.aux_ruler_scale:return
@@ -696,11 +696,9 @@ class ChordLane(QWidget):
             a.setChecked(bool(selected) and all(c.include_instrument_in_recognition is value for c in selected))
             a.setToolTip(tr('所选和弦禁用识别时，恢复识别后应用此设置。'))
         if single:
-            from lingfeng.music.recognition import Candidate, candidate_label, chord_candidates
-            target=selected[0];candidates=chord_candidates(target)
-            symbol=target.display_symbol
-            current=(Candidate(symbol.root%12,symbol.quality,None if symbol.bass is None else symbol.bass%12)
-                     if symbol is not None else None)
+            from lingfeng.music.recognition import candidate_label, chord_candidates, current_chord_candidate
+            target=selected[0];candidates=chord_candidates(target,e.project)
+            current=current_chord_candidate(e.project,target)
             if any(candidate!=current for candidate in candidates):
                 names=menu.addMenu(tr('其他识别名称'));menu.recognition_names_menu=names
                 name_group=QActionGroup(names)
@@ -739,17 +737,11 @@ class ChordLane(QWidget):
             label=tr(title)+(' · '+SHARP[(chord.root+tones[index])%12] if available else '')
             a=inversion.addAction(label,lambda checked=False,i=index:e.chordCommand.emit('inversion:'+str(i),ids));a.setEnabled(available)
         patterns=menu.addMenu(tr('节奏型'));menu.pattern_menu=patterns;patterns.setEnabled(bool(selected));patterns.setToolTipsVisible(True)
-        rhythms=[analyze_rhythm(c,e.project) for c in selected]
         from lingfeng.music.rhythm import supports
         for code,label in PATTERNS.items():
-            a=patterns.addAction(tr(label),lambda checked=False,c=code:e.chordCommand.emit('pattern:'+c,ids));a.setEnabled(can_apply_pattern(e.project,selected,code));a.setCheckable(True);a.setChecked(bool(rhythms) and all(r and r.pattern==code for r in rhythms))
+            a=patterns.addAction(tr(label),lambda checked=False,c=code:e.chordCommand.emit('pattern:'+c,ids));a.setEnabled(can_apply_pattern(e.project,selected,code))
             if not a.isEnabled():a.setToolTip(tr('更改节奏型要求所选和弦均可识别、拍号相同，且支持该节奏型。'))
             if chord and not supports(code,e.project,chord.start):a.setToolTip(tr('该节奏型不支持和弦起点的拍号。'))
-        patterns.addSeparator();custom=patterns.addAction(tr('禁用节奏型识别'));menu.custom_rhythm_action=custom
-        custom.setCheckable(True);custom.setChecked(bool(selected) and (not rhythm_recognition_enabled() or all(c.custom_rhythm or c.recognition_disabled for c in selected)))
-        custom.setEnabled(rhythm_recognition_enabled() and bool(selected) and not any(c.recognition_disabled for c in selected))
-        custom.setToolTip(tr('仅禁用节奏型识别，不影响和弦名称识别；禁用和弦识别时此项自动启用。') if rhythm_recognition_enabled() else tr('可在「编辑 → 设置 → 和弦」中开启「和弦伴奏节奏型识别」。'))
-        custom.triggered.connect(lambda checked:e.chordCommand.emit('custom:'+str(int(checked)),ids))
         menu.addSeparator();action('删除所选和弦',lambda:e.chordCommand.emit('delete',ids),bool(selected),key='delete')
         menu.addSeparator();menu.addAction(self.velocity_action)
         menu.action_refs=menu.actions()
@@ -1072,7 +1064,8 @@ class TimelineNavigator(QWidget):
         # labels in the ruler and jump menu where they have room to be read.
         p.setPen(QPen(paint_color('#7E8D9F'),1,Qt.PenStyle.DashLine));p.setBrush(paint_color('#7E8D9F'))
         duration=e.project.end
-        for _,tick,_ in e.project.section_tick_ranges():
+        for tick,measure in zip(e.project.starts,e.project.measures):
+            if not measure.section_points():continue
             x=KEY_W+tick/duration*width
             p.drawLine(QPointF(x,2),QPointF(x,self.height()-2))
             cap=QPainterPath();cap.moveTo(x-3,1);cap.lineTo(x+3,1);cap.lineTo(x,5);cap.closeSubpath();p.drawPath(cap)
@@ -1575,7 +1568,12 @@ class PianoRoll(QAbstractScrollArea):
             p.setPen(QPen(paint_color('#E8EDF2'),.6));p.drawLine(QPointF(KEY_W,y+self.row_height),QPointF(w,y+self.row_height))
         for tick in self.visible_grid_points(left-self.grid,right+self.grid):
             if not left-self.grid<=tick<=right+self.grid:continue
-            x=self.x_at(tick);p.setPen(QPen(paint_color('#DAE2EB') if tick%PPQ==0 else paint_color('#EEF1F5'),.8 if tick%PPQ==0 else .5));p.drawLine(QPointF(x,self.ruler_height),QPointF(x,h))
+            x=self.x_at(tick);p.setPen(QPen(paint_color('#EEF1F5'),.5));p.drawLine(QPointF(x,self.ruler_height),QPointF(x,h))
+        starts=self.project.starts
+        for bar in range(self.project.measure_at(left),self.project.measure_at(right)+1):
+            p.setPen(QPen(paint_color('#DAE2EB'),.9))
+            for tick in beat_line_ticks(self.project,bar,starts[bar]):
+                x=self.x_at(tick);p.drawLine(QPointF(x,self.ruler_height),QPointF(x,h))
         for start in self.project.starts:
             if edge_left<=start<=edge_right:
                 x=self.x_at(start);p.setPen(QPen(paint_color('#9BACBF'),1.3));p.drawLine(QPointF(x,self.ruler_height),QPointF(x,h))
@@ -1770,47 +1768,64 @@ class PianoRoll(QAbstractScrollArea):
             a,b=starts[i:i+2]
             x=x_at(a);right=x_at(b)
             if right<KEY_W or x>w:continue
+            spans=ruler_spans(self.project,i,a)
+            p.setPen(QPen(paint_color('#8191A4'),1.1))
+            for tick in beat_line_ticks(self.project,i,a):
+                gx=x_at(tick);p.drawLine(QPointF(gx,h-15),QPointF(gx,h))
             label_x=max(KEY_W,x)
-            p.save();p.setClipRect(QRectF(x+2,0,max(0,right-x-5),h),Qt.ClipOperation.IntersectClip)
+            measure=self.project.measures[i]
+            partial=measure.ticks<measure.nominal_ticks
+            p.save();p.setClipRect(QRectF(x+1,0,max(0,right-x-2),h),Qt.ClipOperation.IntersectClip)
             p.setFont(QFont('Segoe UI',9,QFont.Weight.DemiBold));p.setPen(paint_color('#34465E'));p.drawText(QPointF(label_x+6,16),str(i+1))
-            section_x=label_x+6+p.fontMetrics().horizontalAdvance(str(i+1))+10
-            points=self.project.measures[i].section_points()
-            for j,(offset,section) in enumerate(points):
+            section=measure.section_label()
+            if section and x>=KEY_W:
+                section_x=x+6+p.fontMetrics().horizontalAdvance(str(i+1))+10
                 p.setFont(QFont('Segoe UI',8,QFont.Weight.DemiBold));p.setPen(paint_color('#247D6E'))
-                anchor=x_at(a+offset)
-                if offset:p.drawLine(QPointF(anchor,2),QPointF(anchor,18))
-                sx=max(section_x,anchor+3)
-                limit=x_at(a+points[j+1][0]) if j+1<len(points) else right
-                p.drawText(QPointF(sx,16),p.fontMetrics().elidedText(section,Qt.TextElideMode.ElideRight,max(0,int(limit-sx-4))))
-            next_label=label_x+4
-            if self.project.marker_visible(i) and self.panels['ruler']:
-                c=self.project.context_at(a);m=self.project.measures[i];p.setFont(QFont('Segoe UI',8));p.setPen(paint_color('#34465E'))
-                p.drawText(QPointF(label_x+6,34),f'{m.numerator}/{m.denominator}')
-                key_x=label_x+6+p.fontMetrics().horizontalAdvance('16/16')+12
-                next_tick=min([b]+[c.start for c in self.project.contexts if a<c.start<b])
-                width=max(0,min(w,x_at(next_tick))-key_x-6)
-                p.drawText(QPointF(key_x,34),p.fontMetrics().elidedText(roll_key_label(c),Qt.TextElideMode.ElideRight,int(width)))
+                room=max(0,int(min(w,right)-section_x-4))
+                p.drawText(QPointF(section_x,16),p.fontMetrics().elidedText(section,Qt.TextElideMode.ElideRight,room))
+            if self.panels['ruler'] and self.project.marker_visible(i):
+                context=self.project.context_at(a)
+                limit=min(w,right-1,x_at(context.end))
+                meter=meter_label(measure)
+                p.setFont(QFont('Segoe UI',8));p.setPen(paint_color('#34465E'))
+                if p.fontMetrics().horizontalAdvance(meter)>limit-label_x-1:
+                    p.setFont(QFont('Segoe UI',7))
+                meter_width=p.fontMetrics().horizontalAdvance(meter)
+                meter_x=max(label_x+1,min(label_x+6,limit-meter_width))
+                room=max(0,int(limit-meter_x))
+                p.drawText(QPointF(meter_x,34),p.fontMetrics().elidedText(meter,Qt.TextElideMode.ElideRight,room))
+                key_x=meter_x+meter_width+12
+                if key_x<limit:
+                    p.setFont(QFont('Segoe UI',8))
+                    p.drawText(QPointF(key_x,34),p.fontMetrics().elidedText(roll_key_label(context),Qt.TextElideMode.ElideRight,int(limit-key_x)))
             # At fine zoom, label visible grid positions as bar.beat + fraction.
             if not self.grid_bars:
-                beat=PPQ*4//self.project.measures[i].denominator
+                inset=1 if partial else 4
+                next_label=label_x+inset
                 p.setFont(QFont('Segoe UI',8));p.setPen(paint_color('#66768B'))
-                step=self.grid if self.grid/PPQ*self.zoom>=48 else max(self.grid,beat)
-                for tick in range(a,b,max(1,step)):
-                    gx=x_at(tick)+4
+                ticks={s for s,_ in spans}
+                if self.grid/PPQ*self.zoom>=48:ticks.update(range(a,b,max(1,self.grid)))
+                for tick in sorted(ticks):
+                    gx=x_at(tick)+inset
                     if gx<next_label or gx>=min(w,right):continue
-                    whole,remainder=divmod(tick-a,beat);fraction=Fraction(remainder,beat)
-                    label=f'{i+1}.{whole+1}'+(f'+{fraction}' if remainder else '')
+                    label=beat_label(i,spans,tick)
                     width=p.fontMetrics().horizontalAdvance(label)
-                    if gx+width>min(w,right)-4:continue
+                    if gx+width>min(w,right)-inset:continue
                     p.drawText(QPointF(gx,upper+14),label);next_label=gx+width+12
             p.restore()
         if self.panels['ruler']:
             for c in self.project.contexts:
                 if c.start in starts:continue
-                x=x_at(c.start);end=min(c.end,starts[self.project.measure_at(c.start)+1]);width=max(0,x_at(end)-x-6)
-                if width<8 or x>w or x_at(end)<KEY_W:continue
-                p.setFont(QFont('Segoe UI',8));p.setPen(paint_color('#927241'));p.drawLine(QPointF(x,20),QPointF(x,h))
-                p.drawText(QPointF(x+3,34),p.fontMetrics().elidedText(roll_key_label(c),Qt.TextElideMode.ElideRight,int(width)))
+                x=x_at(c.start)
+                bar_end=starts[self.project.measure_at(c.start)+1]
+                limit=min(w,x_at(min(c.end,bar_end))-1)
+                if x>w or limit<=KEY_W:continue
+                p.setPen(paint_color('#927241'));p.drawLine(QPointF(x,20),QPointF(x,h))
+                p.setFont(QFont('Segoe UI',8))
+                p.save();p.setClipRect(QRectF(x,0,max(0,limit-x),upper),Qt.ClipOperation.IntersectClip)
+                room=max(0,int(limit-x-3))
+                p.drawText(QPointF(x+3,34),p.fontMetrics().elidedText(roll_key_label(c),Qt.TextElideMode.ElideRight,room))
+                p.restore()
         p.restore();p.fillRect(QRectF(0,0,KEY_W,h),paint_color('#F8FAFC'));p.setFont(QFont('Microsoft YaHei',8));p.setPen(paint_color('#78879B'));p.drawText(6,17,tr('小节'));p.drawText(6,upper+19,tr('时间尺'))
         p.setPen(QPen(paint_color('#9BACBF'),1));p.drawLine(QPointF(0,upper),QPointF(w,upper))
 
@@ -2144,7 +2159,7 @@ class PianoRoll(QAbstractScrollArea):
         marked_sections=self.project.section_tick_ranges()
         for name,start,_ in marked_sections:
             index=bisect_right(starts,start)-1
-            action=jumps.addAction(tr('{0} · 第 {1} 小节',name,index+1),lambda checked=False,i=index,o=start-starts[index]:self.jump_to_measure(i,o));action.setData(index)
+            action=jumps.addAction(tr('{0} · 第 {1} 小节',name,index+1),lambda checked=False,i=index:self.jump_to_measure(i));action.setData(index)
         if not jumps.actions():jumps.addAction(tr('暂无段落标识')).setEnabled(False)
         jumps.action_refs=jumps.actions()
         section=next((range(bisect_right(starts,a)-1,bisect_right(starts,b-1)) for _,a,b in marked_sections if a<=tick<b),())

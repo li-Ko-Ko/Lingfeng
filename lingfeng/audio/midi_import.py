@@ -6,6 +6,19 @@ from pathlib import Path
 import struct,copy
 from lingfeng.music.model import Note, Chord, Context, Measure, Project, PPQ, uid
 from lingfeng.music.note_operations import overwrite_note
+from lingfeng.music.tempo import playback_tempo
+
+
+def first_tempo(data):
+    if not data.tempos:
+        return 120
+    bpm = data.tempos[0][1]
+    nearest = round(bpm)
+    # MIDI rounds microseconds per quarter to an integer. Recover a written
+    # whole-number BPM only when it would encode to exactly the same value.
+    if nearest > 0 and round(60_000_000 / nearest) == round(60_000_000 / bpm):
+        return nearest
+    return bpm
 
 
 @dataclass
@@ -166,7 +179,8 @@ def _mapped_notes(data,indices,quantization):
 def _write_drum_notes(project, notes, start, end):
     """Recognize complete cycles and keep the performed hits, gates and velocities."""
     from lingfeng.music.drums import DrumBlock, DrumHit, outside_interval, recognize_pattern
-    from lingfeng.music.drum_styles import CLAVE_METERS
+    from lingfeng.music.drum_styles import DRUM_METERS, TWO_BAR_PATTERNS
+    from lingfeng.music.beat_groups import beat_groups
     starts=project.starts
     bars=defaultdict(dict)
     for note in notes:
@@ -177,7 +191,8 @@ def _write_drum_notes(project, notes, start, end):
         if previous is None or hit.velocity>previous.velocity:bars[bar][key]=hit
     blocks=outside_interval(project,project.drum_blocks,start,end)
     lengths=defaultdict(set)
-    for signature in CLAVE_METERS:lengths[signature].add(2)
+    for key in TWO_BAR_PATTERNS:
+        for signature in DRUM_METERS[key]:lengths[signature].add(2)
     for pattern in project.drum_patterns:
         if pattern.bars>1:lengths[pattern.numerator,pattern.denominator].add(pattern.bars)
     bar=bisect_right(starts,start)-1
@@ -191,7 +206,8 @@ def _write_drum_notes(project, notes, start, end):
         for size in sorted(lengths[signature],reverse=True):
             finish=bar+size
             if finish>len(project.measures) or starts[finish-1]>=end:continue
-            if any((m.numerator,m.denominator)!=signature for m in project.measures[bar+1:finish]):continue
+            if any((m.numerator,m.denominator)!=signature or beat_groups(m)!=beat_groups(measure)
+                   for m in project.measures[bar+1:finish]):continue
             cycle=[replace(h,start=h.start+(index-bar)*measure.ticks) for index in range(bar,finish)
                    for h in bars[index].values()]
             name=recognize_pattern(project,a,cycle,bars=size)
@@ -225,8 +241,7 @@ def project_from_midi(data,mapping,*,import_meter=False,meter=(4,4),quantization
         tracks[role]=notes
     if not any(tracks.values()):raise ValueError('请选择包含音符的 MIDI 音轨。')
     measures=_fragment_measures(data,length,import_meter,meter)
-    bpm=round(data.tempos[0][1]) if import_tempo and data.tempos else 120
-    if not 20<=bpm<=300:raise ValueError('MIDI 速度超出 20–300 BPM 范围。')
+    bpm=playback_tempo(first_tempo(data)) if import_tempo else 120
     end=sum(measure.ticks for measure in measures)
     key=Context(0,end) if context is None else Context(0,end,context.tonic,context.mode,context.low,context.high)
     project=Project(bpm=bpm,measures=measures,contexts=[key],notes=tracks['melody'],instrument_notes=tracks['instrument'])
@@ -277,12 +292,15 @@ def _meters(project,data,start,end):
         section=project.measures[old.index(t)].section if t in old[:-1] else ''
         measures.append(Measure(n,d,section));t=stop
         if len(measures)>1000:raise ValueError('导入后超过 1000 小节。')
+    previous_measures=project.measures
     project.measures=measures
     from lingfeng.music.drums import conform_meter
     def previous_ticks(index,tick):
         bar=min(len(old)-2,bisect_right(old,tick)-1)
         return old[bar+1]-old[bar]
-    project.drum_blocks=conform_meter(project,project.drum_blocks,previous_ticks)
+    def previous_measure(index,tick):
+        return previous_measures[min(len(old)-2,bisect_right(old,tick)-1)]
+    project.drum_blocks=conform_meter(project,project.drum_blocks,previous_ticks,previous_measure)
     last=project.contexts[-1]
     if project.end>last.end:project.contexts.append(Context(last.end,project.end,last.tonic,last.mode))
     # Bar-index layout directives no longer refer to the same measures.
@@ -307,9 +325,10 @@ def apply_midi(project,data,indices,target,start,overwrite_meter=False,overwrite
     if overwrite_meter:_meters(project,data,start,end)
     else:extend_project(project,end)
     if overwrite_tempo:
-        bpm=round(data.tempos[0][1]) if data.tempos else 120
-        if not 20<=bpm<=300:raise ValueError('MIDI 速度超出 20–300 BPM 范围。')
+        bpm=playback_tempo(first_tempo(data))
         project.bpm=bpm
+        project.tempo_unit='1/4'
+        project.printed_tempo=None
     if target=='drums':
         for n in notes:n.start+=start
         _write_drum_notes(project,notes,start,end)
@@ -336,12 +355,14 @@ def apply_midi(project,data,indices,target,start,overwrite_meter=False,overwrite
             if c.end<=start or c.start>=end:remaining.append(c);continue
             if c.start<start:remaining.append(c.clip(c.start,start))
             if c.end>end:remaining.append(c.clip(end,c.end))
-        from lingfeng.music.recognition import recognize, update_symbol
+        from lingfeng.music.recognition import recognize_block, update_symbol
         cuts=[start]+[t for t in project.starts if start<t<end and not any(n.start<t<n.end for n in merged)]+[end]
         for a,b in zip(cuts,cuts[1:]):
             local=[Note(n.start-a,n.duration,n.pitch,n.velocity) for n in merged if a<=n.start<b]
             if not local:continue
-            chord=Chord(a,b-a,notes=local);update_symbol(chord,recognize([n.pitch for n in local]));remaining.append(chord)
+            chord=Chord(a,b-a,notes=local)
+            update_symbol(chord,recognize_block([n.pitch for n in local],context=project.context_at(a)))
+            remaining.append(chord)
         project.chords=sorted(remaining,key=lambda c:c.start)
     if overwrite_meter or target=='chords':
         from lingfeng.music.meter import splice_chords

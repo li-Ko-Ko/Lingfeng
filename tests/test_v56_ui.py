@@ -5,10 +5,11 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 from lingfeng.audio.midi import event_list
@@ -22,6 +23,19 @@ from lingfeng.ui.main_window import MainWindow
 from lingfeng.ui.piano_roll import PianoRoll
 
 APP=QApplication.instance() or QApplication([])
+
+
+def setUpModule():
+    existing = set(APP.topLevelWidgets())
+
+    def release_test_windows():
+        # Close-only fixtures can leave parentless menus alive until Qt shutdown.
+        for widget in APP.topLevelWidgets():
+            if widget not in existing:
+                widget.deleteLater()
+        APP.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    unittest.addModuleCleanup(release_test_windows)
 
 
 def picker_row(dialog, quality):
@@ -62,11 +76,11 @@ class ChordUiTests(unittest.TestCase):
         second=ChordDialog(c,p,defaults=first.options());self.addCleanup(second.close)
         self.assertEqual(second.quality.currentData(),'add9');self.assertIn(62,second.value().pitches)
 
-    def test_editor_uses_pychord_names_for_lossless_choices(self):
+    def test_editor_includes_extended_and_lossless_chord_choices(self):
         preferences.set_preferences(dict(quick_chord_qualities=['maj9','mM7','M7']))
         p=Project();dialog=ChordDialog(Chord(0,1920,quality='maj9'),p);self.addCleanup(dialog.close)
         self.assertEqual([dialog.quality.itemData(i) for i in range(dialog.quality.count())
-                          if dialog.quality.model().item(i).isEnabled()],['mM7','M7'])
+                          if dialog.quality.model().item(i).isEnabled()],['maj9','mM7','M7'])
         index=dialog.quality.findData('mM7')
         self.assertTrue(dialog.quality.itemText(index).startswith('mM7'))
         dialog.quality.setCurrentIndex(index)
@@ -210,8 +224,8 @@ class ChordUiTests(unittest.TestCase):
                 self.assertTrue(c.marked and c.recognition_disabled);self.assertEqual(c.name,'Dm7/F')
                 self.assertEqual(event_list(window.project),before)
                 menu=window.roll.lane.context_menu(QPoint(round(window.roll.lane.x_at(100)),18));self.addCleanup(menu.close)
-                self.assertTrue(menu.recognition_action.isChecked());self.assertTrue(menu.custom_rhythm_action.isChecked())
-                self.assertFalse(menu.custom_rhythm_action.isEnabled());self.assertFalse(menu.quality_menu.isEnabled())
+                self.assertTrue(menu.recognition_action.isChecked())
+                self.assertFalse(hasattr(menu,'custom_rhythm_action'));self.assertFalse(menu.quality_menu.isEnabled())
                 window.undo();self.assertEqual(window.project.to_dict(),original)
                 window.redo();self.assertEqual(window.project.to_dict(),marked)
                 window.chord_command('recognition:0',{cid},window.roll)
@@ -224,7 +238,7 @@ class ChordUiTests(unittest.TestCase):
         from lingfeng.music.chord_operations import contextual_chord_name, roman_label
         with tempfile.TemporaryDirectory(dir='tmp') as directory:
             with patch('lingfeng.ui.main_window.user_data_dir',return_value=Path(directory)):
-                p=Project(chords=[Chord(0,1920,notes=[Note(0,900,pitch) for pitch in (48,64,67)],
+                p=Project(chords=[Chord(0,1920,notes=[Note(0,900,pitch) for pitch in (36,60,64,67)],
                                         include_instrument_in_recognition=True)],
                           instrument_notes=[Note(0,960,69)])
                 window=MainWindow(p);self.addCleanup(lambda:(setattr(window,'dirty',False),window.close()))
@@ -244,6 +258,73 @@ class ChordUiTests(unittest.TestCase):
                 self.assertEqual(restored.chords[0].name,'Am7/C')
                 window.undo();self.assertEqual(window.project.chords[0].name,'C6')
                 window.redo();self.assertEqual(window.project.chords[0].name,'Am7/C')
+
+    def test_enharmonic_choices_in_menu_and_inspector_survive_roundtrip(self):
+        from lingfeng.music.chord_operations import contextual_chord_name, roman_label
+        with tempfile.TemporaryDirectory(dir='tmp') as directory:
+            with patch('lingfeng.ui.main_window.user_data_dir',return_value=Path(directory)):
+                project=Project(chords=[Chord(0,1920,root=58)])
+                project.contexts[0].tonic=53  # F major spells its fourth degree Bb.
+                window=MainWindow(project)
+                self.addCleanup(lambda:(setattr(window,'dirty',False),window.close()))
+                window.timer.stop();window.autosave.stop()
+                chord=window.project.chords[0];before=event_list(window.project)
+                window.switch_workspace('score')
+                window.open_harmony(chord.id)
+                inspector=window.harmony_window
+                self.assertEqual(inspector.candidates.itemText(0),'IV · Bb')
+                self.assertEqual(inspector.candidates.currentText(),'IV · Bb')
+                lane=window.roll.lane
+                menu=lane.context_menu(QPoint(round(lane.x_at(100)),18))
+                self.addCleanup(menu.close)
+                choices={a.text():a for a in menu.recognition_names_menu.actions()}
+                self.assertTrue(choices['IV · Bb'].isChecked())
+                choices['♯III · A#'].trigger()
+                self.assertEqual(event_list(window.project),before)
+                snapshot=window.score_view.canvas.project
+                self.assertEqual(roman_label(snapshot,snapshot.chords[0]),'♯III')
+                restored=Project.from_dict(json.loads(json.dumps(window.project.to_dict())))
+                self.assertEqual(contextual_chord_name(restored,restored.chords[0]),'A#')
+                self.assertEqual(roman_label(restored,restored.chords[0]),'♯III')
+                inspector.select_chord(chord.id)
+                self.assertEqual(inspector.candidates.currentText(),'♯III · A#')
+                inspector.candidates.setCurrentIndex(inspector.candidates.findText('IV · Bb'))
+                inspector.choose_candidate()
+                self.assertEqual(contextual_chord_name(window.project,window.project.chords[0]),'Bb')
+                window.undo()
+                self.assertEqual(contextual_chord_name(window.project,window.project.chords[0]),'A#')
+
+    def test_unmodified_major_chord_card_and_checked_alias_agree_before_and_after_switch(self):
+        from lingfeng.music.progressions import selection_root_query
+        with tempfile.TemporaryDirectory(dir='tmp') as directory:
+            with patch('lingfeng.ui.main_window.user_data_dir',return_value=Path(directory)):
+                for tonic,root,flat,initial,alternate in (
+                        (48,58,True,'♭VII · Bb','♯VI · A#'),
+                        (50,60,False,'♭VII · C','♯VI · B#')):
+                    with self.subTest(tonic=tonic):
+                        project=Project(chords=[Chord(0,3840,root=root,flat=flat)])
+                        project.contexts[0].tonic=tonic
+                        window=MainWindow(project)
+                        self.addCleanup(lambda w=window:(setattr(w,'dirty',False),w.close()))
+                        window.timer.stop();window.autosave.stop()
+                        window.resize(1200,800);window.show();APP.processEvents()
+                        lane=window.chord_lane
+                        for expected,next_choice in ((initial,alternate),(alternate,initial),(initial,None)):
+                            chord=window.project.chords[0]
+                            image=QImage(lane.size(),QImage.Format.Format_ARGB32_Premultiplied)
+                            with QPainter(image) as painter:
+                                recording=Mock(wraps=painter)
+                                lane.paint_card(recording,chord,chord)
+                            title=recording.drawText.call_args_list[0].args[-1]
+                            menu=lane.context_menu(QPoint(round(lane.x_at(100)),18))
+                            actions=menu.recognition_names_menu.actions()
+                            try:
+                                self.assertEqual([a.text() for a in actions if a.isChecked()],[expected])
+                                self.assertEqual(title,expected.split(' · ')[0])
+                                self.assertEqual(selection_root_query(window.project,{chord.id}),title.replace('♭','b').replace('♯','#'))
+                                if next_choice:
+                                    next(a for a in actions if a.text()==next_choice).trigger()
+                            finally:menu.close()
 
 
 if __name__=='__main__':unittest.main()

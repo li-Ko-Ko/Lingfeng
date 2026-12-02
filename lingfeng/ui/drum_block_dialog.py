@@ -8,6 +8,7 @@ from lingfeng.music.drums import (DRUM_SPEEDS, MAX_CYCLE_BARS, has_drawn_perform
                                  last_applied_pattern, pattern_for_block, pattern_groups,
                                  resize_cycle, stamp_drum_pattern, with_block_fill, with_block_pattern)
 from lingfeng.music.drum_fills import FILL_GROUPS, FILL_NAMES
+from lingfeng.music.drum_styles import DRUM_METERS
 from lingfeng.ui.drum_fill_menu import group_label
 from lingfeng.platform.i18n import tr
 from lingfeng.ui.drum_names import preset_name, source_name
@@ -108,6 +109,10 @@ class DrumBlockDialog(QDialog):
             current=None
             rows.append((source_name(project,block,tr),current,False))
         self.saved_source=last_applied_pattern(project,block)
+        if self.saved_source and self.saved_source.id in DRUM_METERS:
+            bar=project.measures[project.measure_at(block.start)]
+            if (bar.numerator,bar.denominator) not in DRUM_METERS[self.saved_source.id]:
+                self.saved_source=None
         groups=pattern_groups(project,block.start,labels_only=True)
         if self.saved_source:
             saved=self.saved_source
@@ -120,6 +125,8 @@ class DrumBlockDialog(QDialog):
                 # A saved recipe and an edited library preset can legitimately share an ID.
                 current=('last_recipe',saved.id)
                 rows.append((tr('上次应用：{0}',label),current,False))
+        if current and not self.saved_source and not any(p.id==current for _, items in groups for p in items):
+            rows.append((source_name(project,block,tr),current,False))
         selected=self.patterns.currentData() if self.patterns.count() else current
         for group,patterns in groups:
             if patterns:

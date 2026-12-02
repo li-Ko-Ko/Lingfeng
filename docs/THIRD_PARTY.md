@@ -6,11 +6,19 @@ Lingfeng's original code is MIT. Dependencies, synth packs and runtimes retain t
 
 ## 组件与许可 / Components and licenses
 
+内置和弦坐标索引使用 PyChord 1.4.2 的书写音级，以及 SheetSage2-Refined 与 Tsumugi-Chords 共用的 62 个和弦后缀。合并后包含 87 个不同的音级公式和 146 个名称，按十二个根音展开。Harte 写法也可用于文字输入。[PyChord](https://pypi.org/project/pychord/1.4.2/) · [SheetSage2-Refined](https://github.com/anime-song/SheetSage2-Refined/blob/main/sheetsage2_refined/theory.py#L28-L121) · [Tsumugi-Chords](https://github.com/anime-song/Tsumugi-Chords/blob/main/tsumugi_chords/theory.py#L28-L121)
+
 0.67 的乐谱导入器按 Tsumugi-Chords 的公开词表识别 62 种和弦性质的常用符号和 Harte 写法，按 SheetSage2-Refined 的词表读取 108 个调性标签。两份词表用于乐谱交换。相关定义见 [Tsumugi-Chords 音程与符号](https://github.com/anime-song/Tsumugi-Chords/blob/main/tsumugi_chords/theory.py) 和 [SheetSage2-Refined 调式与音程](https://github.com/anime-song/SheetSage2-Refined/blob/main/sheetsage2_refined/theory.py#L141-L168)。
 
-节奏预设中的 Rhythm Dictionary 条目根据该站的公开节奏谱整理，保留鼓件、伴奏击打时值和来源链接。应用不包含该站的音频、旋律或和声配音。[Rhythm Dictionary](https://rhythmdictionary.com/)
+旧版工程可能引用 Rhythm Dictionary 的公开节奏谱。伶风保留这些历史条目的鼓件、落点与来源链接，用于恢复原演奏。[Rhythm Dictionary](https://rhythmdictionary.com/)
 
-Rhythm Dictionary presets are derived from the site's public groove charts. They retain percussion hits, accompaniment timing and a link to each source chart. The application does not include the site's audio, melodies or chord voicings. [Rhythm Dictionary](https://rhythmdictionary.com/)
+Older projects may refer to public groove charts from Rhythm Dictionary. Lingfeng retains the historical hit data and references to restore these performances. [Rhythm Dictionary](https://rhythmdictionary.com/)
+
+### 和弦织体 / Chord accompaniment
+
+流行织体参考 Super Simple Chords 的单条教学图，例如 3–3–2 短和弦、反拍前推与第一拍留白。伶风按目标和弦生成音高，以自己的音门、力度和拍组规则演奏。在和弦节奏型管理器中可按出版方筛选，通过「查看来源」打开相应条目。[Super Simple Chords](https://supersimplechords.com/patterns) · [Rock push](https://supersimplechords.com/patterns/push-chords) · [Rest on one](https://supersimplechords.com/patterns/wait-a-beat-chords)
+
+方块和弦、琶音、低音交替、华尔兹和阿尔贝蒂低音参考下列教学资料。资料介绍的手法由伶风按目标和弦重新配音。短拍组与非对称拍号上的应用范围由伶风定义。[Piano & Synth Magazine，2025 年修订](https://pianoandsynth.com/tutorial-piano-accompaniment-and-harmony-techniques-for-chord-progressions/) · [Yamaha 琶音，2022](https://hub.yamaha.com/keyboards/k-how-to/how-to-create-flowing-keyboard-accompaniments/) · [Yamaha 跨步低音，2022](https://hub.yamaha.com/keyboards/k-how-to/the-basics-of-stride-piano/) · [Yamaha 切分，2024](https://hub.yamaha.com/keyboards/k-how-to/mastering-syncopation/) · [My Music Theory，2023 年修订](https://mymusictheory.com/keyboard-reconstruction-abrsm-grade-8/writing-alberti-bass/)
 
 | 组件 / Component | 版本 / Version | 条款及来源 / Terms and source |
 | --- | --- | --- |
@@ -102,7 +110,9 @@ The PFSynth piano model by John O’Laughlin and Lingfeng's adapter retain their
 | [Microsoft WinMM output](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-midioutopen)、[input](https://learn.microsoft.com/en-us/windows/win32/api/mmeapi/nf-mmeapi-midiinopen)、[CoInitializeEx](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-coinitializeex) | MIDI 设备、消息、时间戳与线程局部 COM 生命周期 |
 | [Windows AppUserModelID](https://learn.microsoft.com/en-us/windows/win32/shell/appids)、[Window Features](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features)、[DWM](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute) | 多窗口任务栏分组、平级窗口生命周期与原生边框主题 |
 
-内置进行目录整理自 [Hooktheory Popular Chord Progressions](https://www.hooktheory.com/theorytab/popular-chord-progressions)。21 组公开目录与另 5 组默认进行的序列、来源及转位表示见 [PROGRESSIONS](PROGRESSIONS.md)。只包含音乐事实和短识别名称，不包含网页播放器代码、图片、歌曲转录或原始 MIDI。
+内置和弦进行包括 Hooktheory 公开目录的 21 组进行、Super Simple Chords Playground 的 9 种情绪进行及伶风的 5 组预设。和声级数、短名称、转位和出处详见进行目录。[PROGRESSIONS](PROGRESSIONS.md) · [Hooktheory](https://www.hooktheory.com/theorytab) · [Super Simple Chords](https://supersimplechords.com/progressions)
+
+可选的内置鼓型来自 Super Simple Drum 的 13 个基础课程，按教程中的 4/4 拍和鼓件落点编写。旧工程可以继续播放已经使用的历史鼓型。鼓型管理器还提供其他可试听的鼓型目录。[Super Simple Drum 课程](https://supersimpledrum.com/drum-beats) · [Super Simple Drum 曲库](https://supersimpledrum.com/gallery) · [Lumbeat](https://lumbeat.com/drum-machine/patterns/) · [Plastic](https://plastic.audio/drum-patterns/)
 
 伶风与 Hooktheory、Cakewalk、Helio 及其权利人没有隶属、合作、赞助或认可关系。相关名称和商标归各自权利人所有；本项目开源许可不授予这些商标或专有资源的使用权。
 

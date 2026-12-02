@@ -3,8 +3,10 @@ from PySide6.QtWidgets import (
 )
 
 from lingfeng.music.model import PATTERNS
+from lingfeng.music.abc_import import abc_generation_meters
+from lingfeng.music.texture_catalog import PATTERN_METERS
 from lingfeng.platform.i18n import tr
-from lingfeng.ui.controls import import_bar_control
+from lingfeng.ui.controls import import_bar_control, import_tempo_control
 
 
 class AbcImportDialog(QDialog):
@@ -42,13 +44,14 @@ class AbcImportDialog(QDialog):
             self.sources[target] = box
 
         self.pattern = QComboBox()
+        self.data=data
         for pattern, label in PATTERNS.items():
             self.pattern.addItem(tr(label), pattern)
         form.addRow(tr('生成和弦的节奏型'), self.pattern)
         self.sections = QCheckBox(tr('导入段落标记'))
         self.sections.setChecked(True)
         layout.addWidget(self.sections)
-        self.tempo = QCheckBox(tr('应用文件速度到整个工程：{0} BPM',data.bpm))
+        self.tempo = import_tempo_control(project, data)
         layout.addWidget(self.tempo)
 
         details = QLabel(tr('保留写出的节奏与音高；反复记号按书写顺序导入。若指定和弦卷帘的音符来源，则保留其节奏；否则用和弦符号生成和弦。'))
@@ -65,7 +68,20 @@ class AbcImportDialog(QDialog):
         self._update()
 
     def _update(self):
-        self.pattern.setEnabled(bool(self.sources['symbols'].currentData()) and self.sources['harmony'].currentData() is None)
+        sources={role:box.currentData() for role,box in self.sources.items()}
+        generate=sources['symbols'] is not None and sources['harmony'] is None
+        meters=set()
+        if generate:
+            try:
+                meters=abc_generation_meters(self.data,sources.values(),sources['symbols'])
+            except ValueError:
+                # The import command reports malformed timing after the user confirms the mapping.
+                generate=False
+        for i in range(self.pattern.count()):
+            self.pattern.model().item(i).setEnabled(meters<=PATTERN_METERS[self.pattern.itemData(i)])
+        if not self.pattern.model().item(self.pattern.currentIndex()).isEnabled():
+            self.pattern.setCurrentIndex(self.pattern.findData('block'))
+        self.pattern.setEnabled(generate)
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(any(box.currentData() for box in self.sources.values()))
 
     def value(self):

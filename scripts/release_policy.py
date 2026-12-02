@@ -22,6 +22,8 @@ PUBLIC_DOCS=(
     'docs/FORMAT.md','docs/HELP.md','docs/PROGRESSIONS.md',
     'docs/SOUNDBANKS.md','docs/THIRD_PARTY.md',
     'docs/screenshots/arrangement-0.68.1.png','docs/screenshots/score-0.68.1.png',
+    'docs/screenshots/arrangement-0.72.1.png','docs/screenshots/accompaniment-0.72.1.png',
+    'docs/screenshots/score-0.72.1.png',
 )
 RETIRED_SCREENSHOTS=(
     'docs/screenshots/compose.png','docs/screenshots/chord-degree-shortcuts.png','docs/screenshots/spatial-score.png',

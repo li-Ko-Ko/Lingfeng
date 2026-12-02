@@ -8,8 +8,10 @@ from tempfile import NamedTemporaryFile
 
 from lingfeng.engraving.lyrics import events, lyric_track
 from lingfeng.music.abc_import import PARTIAL_MEASURE_INSTRUCTION, _key
+from lingfeng.music.beat_groups import meter_label
 from lingfeng.music.abc_sections import normalize_section_mappings, section_key, section_lookup
 from lingfeng.music.chord_spelling import tone_for
+from lingfeng.music.tempo import rate_text
 from lingfeng.music.model import FLAT, MODE_KEY_LABELS, PPQ, QUALITIES, SHARP, VARIANT_BASE_MODES
 from lingfeng.music.quality_catalog import YUE2_QUALITIES, written_quality, yue2_lossless_quality
 from lingfeng.platform.i18n import tr
@@ -291,7 +293,12 @@ def serialize_abc(project, *, sheetsage=False, section_mapping=None, which='both
     lines.extend(['X:1', 'T:' + ('' if sheetsage else _text(project.title))])
     if not sheetsage and project.author:
         lines.append('C:' + _text(project.author))
-    lines.extend([f'M:{first.numerator}/{first.denominator}', f'L:1/{denominator}', f'Q:1/4={project.bpm}'])
+    unit, rate = project.tempo_unit, project.tempo_rate
+    if project.printed_tempo is not None:
+        # ABC has a single metronome mark. Preserve the MusicXML playback clock.
+        unit, rate = '1/4', project.bpm
+    if unit == '1':unit = '1/1'
+    lines.extend([f'M:{meter_label(first, True)}', f'L:1/{denominator}', f'Q:{unit}={rate_text(rate)}'])
     names = ('Vocal Melody', 'Ins Melody') if sheetsage else project.melody_names
     voices = []
     lyrics = []
@@ -309,9 +316,9 @@ def serialize_abc(project, *, sheetsage=False, section_mapping=None, which='both
         lyrics.append({})
     lines.append(f'K:{key}')
     streams = [_voice_bars(notes, starts) for _, notes in voices]
-    meter = first.numerator, first.denominator
+    meter = meter_label(first, True)
     for start, end, measure in zip(starts, starts[1:], project.measures):
-        next_meter = measure.numerator, measure.denominator
+        next_meter = meter_label(measure, True)
         full_measure = measure.ticks == measure.nominal_ticks
         bar_key = keys.get(start, key)
         changes = {tick: symbol for tick, symbol in keys.items() if start < tick < end}
@@ -326,7 +333,7 @@ def serialize_abc(project, *, sheetsage=False, section_mapping=None, which='both
             if track == 0 and not sheetsage and not full_measure and end < starts[-1]:
                 lines.append('I:' + PARTIAL_MEASURE_INSTRUCTION)
             if next_meter != meter:
-                lines.append(f'M:{next_meter[0]}/{next_meter[1]}')
+                lines.append(f'M:{next_meter}')
             if start and start in keys:
                 lines.append(f'K:{bar_key}')
             if not sheetsage and start==0 and track==0:

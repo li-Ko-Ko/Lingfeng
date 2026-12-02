@@ -21,6 +21,35 @@ APP=QApplication.instance() or QApplication([])
 
 
 class ImportAndToolsTests(unittest.TestCase):
+    def test_generation_patterns_follow_the_chosen_abc_symbol_voice(self):
+        from lingfeng.music.abc_import import parse_abc, project_from_abc
+        source = ('X:1\nM:4/4\nL:1/8\nV:A\nV:B\nK:C\n'
+                  'V:A\n"C"C8|[M:6/8]"N.C."C6|\n'
+                  'V:B\n"C"C8|[M:6/8]C6|]')
+        data = parse_abc(source)
+        dialog = AbcImportDialog(Project(),data)
+        try:
+            for name in ('harmony','instrument'):
+                dialog.sources[name].setCurrentIndex(0)
+            symbols=dialog.sources['symbols']
+            symbols.setCurrentIndex(symbols.findData('A'))
+            target=dialog.pattern.findData('pop_stabs')
+            self.assertTrue(dialog.pattern.model().item(target).isEnabled())
+            dialog.pattern.setCurrentIndex(target)
+            generated=project_from_abc(data,**dialog.value()).chords[0]
+            self.assertEqual(generated.pattern,'block')
+            self.assertEqual({n.start for n in generated.notes},{0,1440,2880})
+            symbols.setCurrentIndex(symbols.findData('B'))
+            self.assertFalse(dialog.pattern.model().item(target).isEnabled())
+            self.assertEqual(dialog.pattern.currentData(),'block')
+            with self.assertRaises(ValueError):
+                project_from_abc(data,**(dialog.value() | {'pattern':'pop_stabs'}))
+            data.native=True
+            dialog._update()
+            self.assertTrue(dialog.pattern.model().item(target).isEnabled())
+        finally:
+            dialog.deleteLater()
+
     def setUp(self):
         project=Project(title='Target',bpm=85,measures=[Measure(section='Verse'),Measure(section='Chorus')],
                         contexts=[Context(0,7680)],notes=[Note(3600,480,60)],

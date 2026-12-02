@@ -13,9 +13,10 @@ from lingfeng.music.chord_library import (LIBRARY_MODES,ChordPreset,RhythmPreset
         built_in_rhythms,capture_chord,capture_bar_rhythm,render_rhythm,save_preset,validate_library)
 from lingfeng.music.catalog_tags import parse_tags, set_catalog_tags, unique_tags
 from lingfeng.music.chord_operations import quality_items
+from lingfeng.music.texture_catalog import ALL_METERS, TEXTURES, preview_meter
 from lingfeng.music.chord_aliases import aliases_for
 from lingfeng.music.model import FLAT
-from lingfeng.platform.chord_preferences import custom_aliases, set_quality_aliases
+from lingfeng.platform.chord_preferences import add_named_quality, custom_aliases, set_quality_aliases
 from lingfeng.music.model import Chord,Measure,Note,PATTERNS,PPQ,SHARP,pitch_name,uid
 from lingfeng.music.model import MODE_KEY_LABELS, MODE_NAMES_ZH
 from lingfeng.platform.i18n import tr
@@ -49,6 +50,13 @@ class ChordLibraryDialog(QDialog):
         layout.addLayout(top)
         self.target=QComboBox()
         top.addRow(tr('目标和弦块'),self.target)
+        if not self.is_chords:
+            self.meter_filter=QComboBox()
+            self.meter_filter.addItem(tr('全部拍号'),None)
+            self.meter_filter.addItem(tr('跟随目标小节'),'target')
+            for n,d in sorted(ALL_METERS,key=lambda m:(m[1],m[0])):
+                self.meter_filter.addItem(f'{n}/{d}',(n,d))
+            top.addRow(tr('按拍号筛选'),self.meter_filter)
         self.tonic=QComboBox()
         if self.is_chords:
             self.tonic.addItem(tr('跟随目标小节'),None)
@@ -85,7 +93,10 @@ class ChordLibraryDialog(QDialog):
             for i,n in enumerate(SHARP):self.bass.addItem(n,i)
             self.pitches=QLineEdit()
             form.addRow(tr('根音'),self.root)
-            form.addRow(tr('和弦性质'),self.quality)
+            quality_row=QHBoxLayout()
+            quality_row.addWidget(self.quality,1)
+            _button('添加和弦性质…',self.add_quality,quality_row)
+            form.addRow(tr('和弦性质'),quality_row)
             self.builtin_aliases=QLabel()
             self.builtin_aliases.setWordWrap(True)
             form.addRow(tr('内置识别别名'),self.builtin_aliases)
@@ -109,6 +120,9 @@ class ChordLibraryDialog(QDialog):
             self.generator.addItem(tr('自定义击打'), '')
             for key,label in PATTERNS.items():self.generator.addItem(label,key)
             form.addRow(tr('节奏型'),self.generator)
+            self.compatible_meters=QLabel()
+            self.compatible_meters.setWordWrap(True)
+            form.addRow(tr('适用拍号'),self.compatible_meters)
             self.length=QSpinBox()
             self.length.setRange(1,64*1000*PPQ)
             self.voices=QSpinBox()
@@ -153,6 +167,7 @@ class ChordLibraryDialog(QDialog):
         self.draft=None
         self.index.selected.connect(self.select_item)
         self.target.currentIndexChanged.connect(self.refresh)
+        if not self.is_chords:self.meter_filter.currentIndexChanged.connect(self.refresh)
         self.tonic.currentIndexChanged.connect(self.refresh)
         selected=set(getattr(owner.roll,'selected_chords',()))
         harmony=getattr(owner,'harmony_window',None)
@@ -187,12 +202,22 @@ class ChordLibraryDialog(QDialog):
         self.custom_ids={p.id for p in custom}
         rows=[]
         tag_groups={tr(s):'预设来源' for s in ('工程预设','内置预设')}
+        sources={entry.source.publisher for entry in TEXTURES.values()} if not self.is_chords else set()
+        styles={'流行与舞曲','爵士常用','摇滚常用'}
+        if not self.is_chords:styles.update(entry.style for entry in TEXTURES.values())
+        meter=None if self.is_chords else self.meter_filter.currentData()
+        if meter=='target':
+            from lingfeng.music.rhythm import meters_in_span
+            meters=meters_in_span(project,chord.start,chord.end) if chord else meters_in_span(project,0)
+        else:meters={meter} if meter else set()
         for tag in {tag for p in native for tag in p.tags}:
-            if tag in LIBRARY_MODES:family='调式'
-            elif tag in ('流行与舞曲','爵士常用','摇滚常用'):family='风格'
+            if tag in sources:family='预设来源'
+            elif tag in LIBRARY_MODES:family='调式'
+            elif tag in styles:family='风格'
             else:family='音乐特征'
             tag_groups[_tag_label(tag)]=family
         for p in self.catalog.values():
+            if meters and p.pattern and not meters.issubset(TEXTURES[p.pattern].meters):continue
             own=p.id in self.custom_ids
             tags=tuple(p.tags) if own else (*[_tag_label(t) for t in p.tags],
                                             *project.catalog_tags.get(self.kind,{}).get(p.id,()))
@@ -221,6 +246,39 @@ class ChordLibraryDialog(QDialog):
         self.builtin_aliases.setText(' · '.join(aliases_for(quality)) or '—')
         self.alias_edit.setText('; '.join(aliases_for(quality,custom=custom_aliases())))
         self.alias_status.hide()
+
+    def add_quality(self):
+        dialog=QDialog(self)
+        dialog.setWindowTitle(tr('添加和弦性质'))
+        form=QFormLayout(dialog)
+        name=QLineEdit()
+        degrees=QLineEdit()
+        degrees.setPlaceholderText('1 3 5 9')
+        form.addRow(tr('和弦名称后缀'),name)
+        form.addRow(tr('相对根音的音级'),degrees)
+        notice=QLabel()
+        notice.setWordWrap(True)
+        form.addRow(notice)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel)
+        form.addRow(buttons)
+        def save():
+            formula=degrees.text().strip().replace('♭','b').replace('♯','#')
+            try:
+                code=add_named_quality(name.text(),re.split(r'[\s,，]+',formula))
+            except ValueError as error:
+                notice.setText(tr(str(error)))
+                return
+            self.owner.save_preferences()
+            with QSignalBlocker(self.quality):
+                self.quality.clear()
+                for key,label in quality_items():self.quality.addItem(label,key)
+            self.refresh(selected_id='quality:'+code)
+            self.quality.setCurrentIndex(self.quality.findData(code))
+            self.fill_pitches()
+            dialog.accept()
+        buttons.accepted.connect(save)
+        buttons.rejected.connect(dialog.reject)
+        dialog.exec()
 
     def save_aliases(self):
         names=[word.strip() for word in re.split('[;；]',self.alias_edit.text()) if word.strip()]
@@ -253,6 +311,10 @@ class ChordLibraryDialog(QDialog):
             self.bass.setCurrentIndex(self.bass.findData(p.bass if p else None))
             self.pitches.setText(' '.join(str(n) for n in p.pitches) if p else '')
         else:
+            meters=TEXTURES[p.pattern].meters if p and p.pattern else ALL_METERS
+            text=tr('全部拍号') if meters==ALL_METERS else ' · '.join(
+                f'{n}/{d}' for n,d in sorted(meters,key=lambda m:(m[1],m[0])))
+            self.compatible_meters.setText(text if p else '')
             self.generator.setCurrentIndex(self.generator.findData(p.pattern if p else ''))
             self.length.setValue(p.length if p and p.length else 4*PPQ)
             self.voices.setValue(p.voices if p else 1)
@@ -263,8 +325,17 @@ class ChordLibraryDialog(QDialog):
         self.delete_button.setEnabled(mine)
         self.save_button.setEnabled(mine)
         self.source_button.setVisible(bool(p and p.source_url))
+        if factory and not self.is_chords:
+            source=TEXTURES[p.pattern].source
+            self.source_button.setToolTip(f'{source.publisher} ({source.year})' if source.year else source.publisher)
+        else:self.source_button.setToolTip('')
         chord=self.target_chord()
-        self.apply_button.setEnabled(bool(chord and p and (self.is_chords or (chord.render_notes() and (p.pattern or p.events)))))
+        compatible=True
+        if chord and p and not self.is_chords and p.pattern:
+            from lingfeng.music.rhythm import supports
+            compatible=supports(p.pattern,self.owner.project,chord.start,chord.end)
+        self.apply_button.setEnabled(bool(compatible and chord and p and (self.is_chords or (chord.render_notes() and (p.pattern or p.events)))))
+        self.apply_button.setToolTip('' if compatible else tr('该节奏型不支持目标小节的拍号。'))
         self.update_preview()
 
     def update_preview(self):
@@ -285,14 +356,17 @@ class ChordLibraryDialog(QDialog):
                     length=bar.ticks;notes=[Note(0,length,p,80) for p in preset.pitches]
                     caption=tr('和弦预览 · {0}', ' · '.join(pitch_name(p) for p in preset.pitches))
                 else:
-                    from lingfeng.music.rhythm import PATTERN_METERS, Rhythm, clipped_bar_events
+                    from lingfeng.music.rhythm import PATTERN_METERS, Rhythm, clipped_bar_events, rhythm_bar
                     chord=target if target and target.render_notes() else Chord(0,bar.ticks,60,'')
                     pitches=sorted({n.pitch for n in chord.render_notes()})
                     if preset.pattern:
-                        if meter not in PATTERN_METERS[preset.pattern]:bar=Measure(4,4);meter=(4,4)
+                        available=PATTERN_METERS[preset.pattern]
+                        if meter not in available:
+                            meter=preview_meter(preset.pattern)
+                            bar=Measure(*meter)
                         length=bar.ticks
                         events=clipped_bar_events(Rhythm(preset.pattern,tuple(pitches),chord.gate),length,
-                                                  [(0,length,PPQ*4//bar.denominator)])
+                                                  [rhythm_bar(bar)])
                         notes=[Note(t,d,p,chord.velocity_for_pitch(p,pitches)) for t,d,p in events]
                     else:
                         length=preset.length;notes=render_rhythm(preset,pitches,length)
@@ -300,7 +374,8 @@ class ChordLibraryDialog(QDialog):
             except (ValueError,KeyError,IndexError):
                 caption=tr('请补全有效的音高或击打数据以预览。')
         if notes:self.preview_chord=Chord(0,length,notes=notes)
-        self.note_preview.set_music(notes,length,meter,{n.pitch:pitch_name(n.pitch) for n in notes})
+        self.note_preview.set_music(notes,length,bar,{n.pitch:pitch_name(n.pitch) for n in notes},
+                                    project.notation.get('beat_lines','grouped'))
         self.preview_caption.setText(caption);self.listen_button.setEnabled(bool(notes))
 
     def listen(self):

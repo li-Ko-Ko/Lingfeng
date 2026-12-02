@@ -19,14 +19,15 @@ class HarmonyTests(unittest.TestCase):
                 notes=c.render_notes()
                 self.assertTrue(notes)
                 self.assertTrue(all(c.start<=n.start<n.end<=c.end for n in notes))
-                self.assertEqual(min(n.start for n in notes),c.start+(480 if pattern=='offbeat' else 0))
+                offset={'offbeat':480,'late_entry':960}.get(pattern,0)
+                self.assertEqual(min(n.start for n in notes),c.start+offset)
                 self.assertEqual([(n.id,n.start,n.duration) for n in notes],[(n.id,n.start,n.duration) for n in c.render_notes()])
                 moved=copy.deepcopy(c);moved.start+=240
                 self.assertEqual([(n.start+240,n.duration,n.pitch) for n in notes],[(n.start,n.duration,n.pitch) for n in moved.render_notes()])
 
     def test_custom_notes_change_sound_and_recognize_inversion(self):
         p=Project();c=Chord(480,3360,notes=[]);p.chords=[c]
-        for pitch in [52,55,60]:p.edit_harmony(Note(960,1440,pitch,velocity=80+pitch%10))
+        for pitch in [40,52,55,60]:p.edit_harmony(Note(960,1440,pitch,velocity=80+pitch%10))
         self.assertEqual(c.name,'C/E');self.assertEqual(c.roman(48),'I/3');p.validate()
         n=p.harmony_notes()[0];n.duration=1920;p.edit_harmony(n)
         self.assertIn((n.end,0,1,n.pitch,0),event_list(p))
@@ -37,7 +38,8 @@ class HarmonyTests(unittest.TestCase):
         names=[c.name for c in recognize([48,60,64,67,69])]
         self.assertIn('C6',names);self.assertIn('Am7/C',names)
         self.assertEqual(recognize([48,60,64,67,69],preferred=(9,'m7'))[0].name,'Am7/C')
-        self.assertEqual(recognize([60,61,65]),[])
+        self.assertIn('Dbmaj7/C',[c.name for c in recognize([60,61,65])])
+        self.assertEqual(recognize([60,61,62]),[])
         self.assertEqual(recognize([]),[])
 
     def test_overwrite_splits_preserve_original_performance_phase(self):

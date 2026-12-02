@@ -36,14 +36,18 @@ def roll_degree_text(pitch,tonic,mode=None,unicode=True):
     from lingfeng.music.model import degree_text
     return degree_text(pitch,tonic,flat=ACCIDENTAL_PREFERENCE=='flat',unicode=unicode,mode=mode)
 
-def pitch_class_choices(tonic,mode=None):
-    """The same modal degrees as roll notes, ordered by pitch from the tonic."""
+def pitch_class_names(tonic,mode=None):
     from lingfeng.music.model import FLAT, SHARP, IONIAN_AUGMENTED
     names=FLAT if ACCIDENTAL_PREFERENCE=='flat' else SHARP
     if mode==IONIAN_AUGMENTED:
         from lingfeng.music.chord_spelling import scale_tones
         names=list(names)
         names[(tonic+8)%12]=scale_tones(tonic%12,mode)[4].name
+    return names
+
+def pitch_class_choices(tonic,mode=None):
+    """The same modal degrees as roll notes, ordered by pitch from the tonic."""
+    names=pitch_class_names(tonic,mode)
     return [(roll_degree_text(tonic+offset,tonic,mode,unicode=False)+' · '+names[(tonic+offset)%12],
              (tonic+offset)%12) for offset in range(12)]
 

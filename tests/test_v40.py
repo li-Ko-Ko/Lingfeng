@@ -27,9 +27,11 @@ def events(c):return sorted((n.start,n.duration,n.pitch,n.velocity) for n in c.r
 def expected(pattern,n,d,bars=1,gate=.75):
     """Independent explicit score: C bass alternates C2/G2; upper C3 D3 E3 G3."""
     beat=3840//d;length=n*beat;result=[]
+    pulse=3*beat if n in (6,12) else beat
     for bar in range(bars):
-        for i in range(n):result.append((bar*length+i*beat,round(beat*gate),36 if i%2==0 else 43,79))
-        if pattern=='alternating_offbeat':onsets=range(beat//2,length,beat);unit=beat//2
+        for i,t in enumerate(range(0,length,pulse)):result.append((bar*length+t,round(pulse*gate),36 if i%2==0 else 43,79))
+        if pattern=='alternating_offbeat':
+            unit=min(beat,pulse//2);onsets=range(pulse-unit,length,pulse)
         else:unit=960 if pattern=='alternating_quarters' else 480;onsets=range(0,length,unit)
         for t in onsets:
             for pitch in (48,50,52,55):result.append((bar*length+t,min(length-t,round(unit*gate)),pitch,79))

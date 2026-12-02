@@ -31,7 +31,7 @@ class DrumPatternTests(unittest.TestCase):
         self.assertEqual(original.end, boundary)
         project.put_drum_block(DrumBlock(PPQ, PPQ, 'shuffle'))
         self.assertEqual([(b.start, b.end, b.pattern) for b in project.drum_blocks],
-                         [(0, PPQ, 'rock'), (PPQ, 2*PPQ, 'shuffle'), (2*PPQ, boundary, 'rock')])
+                         [(0, PPQ, 'ssd_money_beat'), (PPQ, 2*PPQ, 'shuffle'), (2*PPQ, boundary, 'ssd_money_beat')])
         project.validate()
 
     def test_local_overrides_named_presets_and_legacy_project_roundtrip(self):
@@ -82,7 +82,7 @@ class DrumPatternTests(unittest.TestCase):
 
     def test_equal_length_broadcast_keeps_one_block_across_matching_meters(self):
         project = Project()
-        block = project.put_drum_block(DrumBlock(0, 3*3840))
+        block = project.put_drum_block(DrumBlock(0, 3*3840,'rock'))
         project.set_markers([0,1,2],48,'Ionian',8,8)
         self.assertEqual(project.drum_blocks, [block])
 

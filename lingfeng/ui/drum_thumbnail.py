@@ -12,6 +12,19 @@ from lingfeng.music.model import PPQ
 from lingfeng.ui.theme import is_dark
 
 
+DEFAULT_THUMBNAIL_PITCHES = frozenset((35, 36, 37, 38, 40))
+
+
+def hidden_thumbnail_pitches(preferences):
+    saved = preferences.get('thumbnail_hidden_pitches')
+    if isinstance(saved, list):
+        hidden = {p for p in saved if type(p) is int and 0 <= p <= 127}
+        # Older versions wrote an empty list even for untouched preferences.
+        if hidden or (not saved and 'follow_drum_thumbnail' in preferences):
+            return hidden
+    return set(range(128)) - DEFAULT_THUMBNAIL_PITCHES
+
+
 @dataclass
 class Thumbnail:
     rows: dict

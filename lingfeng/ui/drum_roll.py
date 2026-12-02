@@ -47,6 +47,7 @@ class DrumRoll(FloatingPane):
         self.pitches=[];self.shown_project=None
         self.preview_frame_tick=None
         self.transport=Transport(self)
+        self.transport.hidden_drum_pitches=owner.transport.hidden_drum_pitches
         # The preview must not open or reprogram the project's pitched MIDI devices.
         self.transport.router_opener=lambda settings:ProcessRouter({'drums':settings.get('drums',dict(device=DRUM_DEVICE,program=0))},language=owner.language)
         self.transport.error.connect(self.audio_error)
@@ -161,7 +162,7 @@ class DrumRoll(FloatingPane):
             if self.selection[0]>=project.end or self.selection[1] not in self.pitches:self.selection=None
             else:self.select_cell(self.selection)
         self.arrangement.refresh();self.sync_cycle_preview()
-        with QSignalBlocker(self.bpm):self.bpm.setValue(project.bpm)
+        self.transport_controls.tempo_control.sync(project)
 
     def select_cell(self,cell):
         self.selection=cell

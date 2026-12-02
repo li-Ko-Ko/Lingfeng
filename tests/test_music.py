@@ -4,11 +4,12 @@ import os
 import struct
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6.QtWidgets import QApplication
 from lingfeng.music.model import *
-from lingfeng.audio.midi import export_midi
+from lingfeng.audio.midi import export_daw_bundle, export_midi
 from lingfeng.engraving.notation import ScoreLayout, fragments_for_bar
 
 APP=QApplication.instance() or QApplication([])
@@ -120,6 +121,48 @@ class MusicTests(unittest.TestCase):
             self.assertEqual(endings,[(n.end,n.pitch) for n in p.notes])
             self.assertTrue(all(track[-1][0]==p.end for track in tracks))
             export_midi(p,path,'chords');self.assertEqual(len(read_midi(path)[2]),2)
+
+    def test_midi_pickup_meter_and_excerpt_barlines(self):
+        project = Project(measures=[Measure(6, 8, actual_ticks=480), Measure(6, 8),
+                                    Measure(3, 4), Measure(2, 4, actual_ticks=720)])
+        project.contexts = [Context(0, project.end)]
+        project.notes = [Note(480, 2880, 60)]
+        with tempfile.TemporaryDirectory(dir=TEST_TEMP) as folder:
+            path = Path(folder) / 'excerpt.mid'
+            cases = [
+                (0, project.end, [(0, 1, 8), (480, 6, 8), (3360, 3, 4), (6240, 2, 4)]),
+                (0, 480, [(0, 6, 8)]),  # No subsequent barline in this excerpt.
+                (480, 3360, [(0, 6, 8)]),
+                (240, 3200, [(0, 1, 16), (240, 6, 8)]),
+                (960, 3500, [(0, 5, 8), (2400, 3, 4)]),
+                (1440, 3500, [(0, 4, 8), (1920, 3, 4)]),
+                (1, 3360, [(0, 6, 8), (479, 6, 8)]),  # No exact supported meter.
+            ]
+            for start, end, expected in cases:
+                with self.subTest(start=start, end=end):
+                    export_midi(project, path, 'melody', start, end)
+                    _, _, tracks = read_midi(path)
+                    actual = [(tick, data[0], 2**data[1]) for tick, _, kind, data in tracks[0] if kind == 0x58]
+                    self.assertEqual(actual, expected)
+                    self.assertTrue(all(track[-1][0] == end - start for track in tracks))
+                    attacks = [e[0] for e in tracks[1] if e[1] == 0x90]
+                    releases = [e[0] for e in tracks[1] if e[1] == 0x80]
+                    if end > 480 and start < 3360:
+                        self.assertEqual(attacks, [max(0, 480 - start)])
+                        self.assertEqual(releases, [min(end, 3360) - start])
+                    else:
+                        self.assertEqual((attacks, releases), ([], []))
+
+            bundle = Path(folder) / 'daw.zip'
+            export_daw_bundle(project, bundle)
+            with zipfile.ZipFile(bundle) as archive:
+                bars = json.loads(archive.read('timeline.json'))['meters']
+                self.assertEqual([(b['tick'], b['numerator'], b['denominator']) for b in bars], cases[0][2])
+                for filename in (name for name in archive.namelist() if name.endswith('.mid')):
+                    path.write_bytes(archive.read(filename))
+                    conductor = read_midi(path)[2][0]
+                    meters = [(t, data[0], 2**data[1]) for t, _, kind, data in conductor if kind == 0x58]
+                    self.assertEqual(meters, cases[0][2], filename)
 
 
 if __name__=='__main__':unittest.main()

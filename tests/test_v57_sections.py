@@ -66,13 +66,13 @@ class SectionNavigationTests(unittest.TestCase):
             self.assertEqual(actions[0].text(),i18n.tr('暂无段落标识'));self.assertFalse(actions[0].isEnabled())
         finally:menu.deleteLater()
 
-    def test_jump_and_assignment_keep_midbar_markers_at_their_ticks(self):
+    def test_legacy_midbar_marker_jumps_to_bar_start_and_keeps_its_saved_offset(self):
         w=self.w
         w.project.measures[3].set_section_points([(0,'verse'),(PPQ,'chorus')])
         menu=self.menu()
         try:menu.section_jump_menu.actions()[2].trigger()
         finally:menu.deleteLater()
-        self.assertEqual(w.playhead,w.project.starts[3]+PPQ)
+        self.assertEqual(w.playhead,w.project.starts[3])
         w.set_section([3],'bridge')
         self.assertEqual(w.project.measures[3].section_points(),((0,'bridge'),(PPQ,'chorus')))
         w.set_section([3],'')
@@ -125,6 +125,8 @@ class SectionNavigationTests(unittest.TestCase):
         self.assertTrue(all(any(abs(x-boundary)<=1 for x in changed) for boundary in expected))
         self.assertTrue(all(any(abs(x-boundary)<=4 for boundary in expected) for x in changed))
         for bar in (0,3,7):p.measures[bar].section='Long custom section name, with no navigator text'
+        self.assertEqual(self.overview(),marked)
+        p.measures[3].set_section_points([(PPQ,'Verse'),(2*PPQ,'Chorus')])
         self.assertEqual(self.overview(),marked)
 
 

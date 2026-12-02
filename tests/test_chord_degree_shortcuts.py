@@ -90,6 +90,7 @@ class ChordDegreeShortcutTests(unittest.TestCase):
         lane.setFocus()
         QTest.keyClick(lane, Qt.Key.Key_2, Qt.KeyboardModifier.KeypadModifier)
         self.assertEqual([c.name for c in w.project.chords[:2]], ['Dm7', 'A#m7'])
-        self.assertEqual(w.project.chords[0].pattern, 'quarters')
+        self.assertEqual({n.start for n in w.project.chords[0].notes}, {0})
+        self.assertEqual({n.pitch for n in w.project.chords[0].notes}, {38, 60, 62, 65, 69})
         self.assertEqual(w.project.chords[0].velocity, 85)
         self.assertEqual(w.project.chords[2].id, p.chords[2].id)

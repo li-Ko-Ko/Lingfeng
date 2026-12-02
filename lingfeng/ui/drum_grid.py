@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QAbstractScrollArea, QFrame, QMenu, QToolTip
 
 from lingfeng.music.drums import cycle_base_tick
+from lingfeng.music.beat_groups import beat_line_ticks
 from lingfeng.music.model import DrumHit, PPQ
 from lingfeng.music.timing import grid_cell
 from lingfeng.platform.i18n import tr, tr_en
@@ -246,11 +247,11 @@ class DrumGrid(QAbstractScrollArea):
         last=min(len(self.measure_starts)-1,bisect_right(self.measure_starts,self.project_tick(width)))
         for i in range(first,last):
             start_tick,end_tick=self.measure_starts[i:i+2]
-            beat=PPQ*4//self.roll.owner.project.measures[i].denominator
             if self.roll.step.bars:step=end_tick-start_tick
-            for spacing,ink in ((step,'#E8EDF2'),(beat,'#DAE2EB')):
+            for ticks,ink in ((range(start_tick+step,end_tick,step),'#E8EDF2'),
+                              (beat_line_ticks(self.roll.owner.project,i,start_tick),'#C2CDD9')):
                 p.setPen(color(ink))
-                for tick in range(start_tick+spacing,end_tick,spacing):
+                for tick in ticks:
                     x=self.project_x(tick);p.drawLine(QPointF(x,0),QPointF(x,height))
             x=self.project_x(start_tick);p.setPen(QPen(color('#9BACBF'),1.35))
             p.drawLine(QPointF(x,0),QPointF(x,height))

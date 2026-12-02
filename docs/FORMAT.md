@@ -9,6 +9,8 @@
 
 ## 音乐数据
 
+0.72.0 的自定义和弦性质在工程中以 `名称@音级公式` 标识，例如 `glow@1.3.#4`。未找到有效低音但上方和弦已识别时，和弦块保存 `bass_unknown: true`，用 `/?` 显示。快捷编辑生成的结果保存在 `notes` 中。用户的识别音域保存在本机偏好 `chord_scan_ranges`，四个值依次为低音下限、低音上限、和弦下限、和弦上限，均含端点。
+
 时间为整数 tick，PPQ=960。所有音乐事件保存实际演奏顺序，不因谱面压缩而改变。
 
 - `notes`：绝对起点、时值、MIDI 音高、力度、歌词、等音显示偏好、唯一 ID。
@@ -18,17 +20,31 @@
 - `volumes`：两轨 CC7 音量；`audio`：MIDI 设备与 GM program（0–127）。试听静音属于会话状态。
 - `groups`：旧版命名时间分组的兼容字段，0.11 起不再提供编辑入口。
 
+### 拍组、拍线和速度 / Beat groups, beat lines and tempo
+
+`measures[].beat_groups` 是按拍号分母单位写出的正整数数组，各项之和等于分子。例如 7/8 的 `[3,2,2]` 指示三个长短不同的拍子。缺省时自动分组，6/8、9/8 和 12/8 均按三个八分音符一组，5/8 默认 2+3，7/8 默认 2+2+3。显式分组随工程保存，可在连续小节之间改变。ABC 使用 `M:(3+2+2)/8`，MusicXML 使用 `<beats>3+2+2</beats><beat-type>8</beat-type>`。 [ABC 拍号](https://abcnotation.com/wiki/abc%3Astandard%3Av2.1#mmeter) · [MusicXML time](https://www.w3.org/2021/06/musicxml40/musicxml-reference/elements/time/)
+
+`notation.beat_lines` 控制这个工程的拍线绘制。`grouped`（缺省）按拍组强调大拍，`units` 按拍号分母强调单位拍，`off` 隐藏拍线。卷帘内的编辑网格由吸附设置控制。分组拍线依据复拍子的大拍和非对称拍的长短组合；5/8 和 7/8 的默认次序都能在拍号编辑器中修改。 [Open Music Theory · Compound Meter](https://viva.pressbooks.pub/openmusictheory/chapter/compound-meters-and-time-signatures/) · [Baylor · Asymmetrical Meters](https://openbooks.library.baylor.edu/rhythm/chapter/22/)
+
+`bpm` 存储实际播放速度，范围为每分钟 4–2400 个四分音符。`tempo_unit` 是谱面速度单位，以全音符的分数表示，缺省为 `1/4`。例如 `bpm=120`、`tempo_unit="3/8"` 显示 `3/8 = 80`。旧工程沿用四分音符速度。MusicXML 的印刷速度与播放指令不一致时，`printed_tempo` 可保存独立的印刷数值。MusicXML 分别导出速度标记和 sound tempo。两者不同时，ABC 输出取实际播放速度，写作 `Q:1/4=…`。MIDI 仍按每四分音符的时间编码。
+
+The measure stores explicit groups in denominator units. In 6/8 the default is two dotted-quarter beats, with one interior beat line. A 7/8 bar can instead specify 3+2+2, 2+3+2 or 2+2+3. These groups round-trip through project files, additive ABC meters and MusicXML time signatures. Beat-line display is project-specific. The playback clock uses 960 ticks per quarter note for all display modes and metronome units.
+
 ### 调式与显示主音
+
+和弦的可选字段 `root_accidental` 保存明确选择的根音拼写，允许 −1、0 或 1。例如同一个音高类 10，以 1 表示 A#、以 −1 表示 Bb。缺省时按上下文自动拼写。器乐卷帘参与识别时，`instrument_symbol_preference` 可以在原有根音音高类、性质之后增加第三项，记录该识别结果的根音升降数。
 
 `contexts[].tonic` 和 `mode` 保存谱面的实际主音与调式。0.67 支持 `Ionian`、`Dorian`、`Phrygian`、`Lydian`、`Mixolydian`、`Aeolian`、`Locrian`、`Harmonic minor` 和 `Phrygian dominant`。在 ABC 调性标签中，自然大小调写作 `major`、`minor`，两个变化调式写作 `harmonic_minor`、`phrygian_dominant`。
 
 关系大调显示和自定义和弦识别别名保存在用户偏好中。关系大调提供音级标记和和弦进行的参考主音，卷帘调内音染色始终按当前位置的实际调式判断。工程按已识别的和弦性质和实际音高保存，重命名识别别名后仍可打开原工程。
 
-### 小节内的段落与不满小节
+### 段落标识与不满小节
 
-`measures[].section` 保存本小节第一个段落名，`section_offset` 指定它距小节起点的 tick 数，缺省为 0。同一小节的后续段落按时间顺序放在 `section_changes` 中，每项为一对偏移 tick 和段落名。调性与转调仍由 `contexts` 的绝对 tick 区间表示。
+`measures[].section` 保存段落名。导入 ABC 时，段落从标识所在的小节开头开始。同一小节有多个标识时，取时间最早的一个。旧工程可用 `section_offset` 指定第一个段落距小节开头的 tick 数，并用 `section_changes` 按时间顺序记录后续的偏移 tick 和段落名。这些名称在谱面和时间轴上集中显示于小节开头。调性与转调由 `contexts` 的绝对 tick 区间表示。
 
 `actual_ticks` 可记录不满一小节的实际长度。缺省时按分子和分母计算整小节长度。这样 4/4 曲末的八分休止可以占 480 tick，同时保留谱面原有的 4/4 拍号。
+
+MIDI 及 DAW 迁移包按实际小节线生成拍号事件。后面还有小节时，能用伶风支持的拍号精确表示的短小节按实长写入。例如 6/8 的开头只占一个八分音符，就在 tick 0 写入 1/8，tick 480 恢复 6/8。时间选区从小节中间开始时，首小节以选区内剩余的时长计算。末小节保留当前拍号，各轨在实际终点结束。
 
 ## 0.65 鼓型快编与独立演奏
 
@@ -88,7 +104,7 @@ Smart 编辑块内的循环鼓型。Draw 编辑工程时间上的单次击打，
 | `drum_volume` | 鼓组独立 CC7 音量，整数 0 到 127。MIDI 鼓组使用 GM 第 10 通道。 |
 | `notation.show_drums` | 谱面与 PDF 的鼓组摘要开关，缺省为 true。摘要按实际起点显示大鼓、小鼓和鼓边。 |
 
-鼓点保存 `start`、`pitch`、`velocity` 和 `duration`。`start` 从完整源循环起点算起，`pitch` 是 MIDI 鼓件编号，力度范围为 1 到 127。设 B 为本地每小节长度、A 为鼓块起点所在小节的左线，工程时刻 T 的源相位为 `((T − A) × speed + phase_offset) mod (bars × B)`。新建块默认从该小节左线开始循环，仅触发落在实际块边界内的起音。例如两小节循环以 2 倍速演奏时，在一个实际小节里依次演奏前后两面。移动完整鼓块到其他小节时，以目标小节线作为新起点。拆分与复制部分鼓块保留片段的源相位。播放将循环铺满整块。工程保存 `drum_phase_version=2`；缺少此标记的历史工程会按旧版全曲小节编号一次性补偿每块相位。源时值裁切到源小节末，变速后裁切到块末。实际起音向下取整至 MIDI tick，同时落在同一 tick 的同一鼓件保留最大力度及最长时值。不同拍号的相邻小节各自使用自己的块。37 个内置鼓型保留原有 `rock`、`four_floor`、`shuffle` 和 `half_time` 的标识和节奏。识别比较源循环长度、击打时间和鼓件，逐击力度及时值可独立编辑。
+鼓点保存 `start`、`pitch`、`velocity` 和 `duration`。`start` 从完整源循环起点算起，`pitch` 是 MIDI 鼓件编号，力度范围为 1 到 127。设 B 为本地每小节长度、A 为鼓块起点所在小节的左线，工程时刻 T 的源相位为 `((T − A) × speed + phase_offset) mod (bars × B)`。新建块默认从该小节左线开始循环，仅触发落在实际块边界内的起音。例如两小节循环以 2 倍速演奏时，在一个实际小节里依次演奏前后两面。移动完整鼓块到其他小节时，以目标小节线作为新起点。拆分与复制部分鼓块保留片段的源相位。播放将循环铺满整块。工程保存 `drum_phase_version=2`；缺少此标记的历史工程会按旧版全曲小节编号一次性补偿每块相位。源时值裁切到源小节末，变速后裁切到块末。实际起音向下取整至 MIDI tick，同时落在同一 tick 的同一鼓件保留最大力度及最长时值。不同拍号的相邻小节各自使用自己的块。内置目录提供 13 个 Super Simple Drum 基础鼓型。工程中已有的历史鼓型按保存的编号继续回放和编辑。识别比较源循环长度、击打时间和鼓件，逐击力度及时值可独立编辑。
 
 | 风格 / Style | 新增标识 / Added IDs |
 | --- | --- |

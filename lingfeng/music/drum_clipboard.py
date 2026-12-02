@@ -2,7 +2,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
-from lingfeng.music.drums import BUILTINS, _fill_coordinates, fit_hits_to_meter, outside_interval, pattern_for_block, slice_drum_block
+from lingfeng.music.drums import SAVED_PATTERN_NAMES, _fill_coordinates, fit_hits_to_meter, outside_interval, pattern_for_block, slice_drum_block
 from lingfeng.music.meter import region_at
 from lingfeng.music.model import PPQ, uid
 
@@ -62,7 +62,7 @@ class DrumClipboard:
                 hits=fit_hits_to_meter(pattern.hits,old_ticks,bar.ticks,pattern.bars)
                 bars=pattern.bars
                 phase=phase*bar.ticks//old_ticks
-            elif hits is None and key not in BUILTINS:
+            elif hits is None and key not in SAVED_PATTERN_NAMES:
                 # A different project may already use this ID for another rhythm.
                 match=next((p for p in project.drum_patterns if replace(p,id=pattern.id)==pattern),None)
                 if match is None:

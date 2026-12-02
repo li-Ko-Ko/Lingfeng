@@ -7,7 +7,7 @@ from pathlib import Path
 from pychord import QualityManager
 
 from lingfeng.music.model import Chord, Note, Project, PPQ, QUALITIES, PATTERNS
-from lingfeng.music.quality_catalog import QUALITY_RELATIONS, QUALITY_LABELS, TSUMUGI_ADDITIONS, degree_formula
+from lingfeng.music.quality_catalog import BUILTIN_CODES, QUALITY_RELATIONS, QUALITY_LABELS, TSUMUGI_ALIASES, degree_formula
 from lingfeng.music.chord_operations import quality_items, quality_voicing, chord_pitch_name
 from lingfeng.music.progressions import resolve, tokens, apply
 from lingfeng.music.recognition import recognize, set_marker
@@ -17,8 +17,11 @@ from lingfeng.platform.i18n import EN
 class EngineTests(unittest.TestCase):
     def test_pinned_upstream_catalogue_matches_every_public_definition(self):
         self.assertEqual(importlib.metadata.version('pychord'), '1.4.2')
-        upstream = QualityManager().get_qualities()
-        self.assertEqual(set(QUALITIES), set(upstream) | {'add2', '7#9b13'} | set(TSUMUGI_ADDITIONS))
+        manager = QualityManager()
+        manager.load_default_qualities()
+        upstream = manager.get_qualities()
+        source_symbols = {name for name in TSUMUGI_ALIASES if not name.startswith(':')}
+        self.assertEqual(BUILTIN_CODES, set(upstream) | {'add2', '7#9b13'} | source_symbols)
         for code, quality in upstream.items():
             with self.subTest(code=code):
                 self.assertEqual(QUALITY_RELATIONS[code], tuple(quality.intervals))

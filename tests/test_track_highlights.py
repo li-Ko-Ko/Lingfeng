@@ -54,21 +54,46 @@ class TrackHighlightTests(unittest.TestCase):
         for key in ('chords','drums'):w.visibility_actions[key].setChecked(False)
         self.assertEqual(flags(),(False,False))
 
-    def test_thumbnail_filter_defaults_to_all_and_preserves_actual_music(self):
-        w=self.w;w.populate_thumbnail_menu()
-        pieces={a.data():a for a in w.thumbnail_menu.actions()}
-        self.assertEqual(set(pieces),{36,38});self.assertTrue(all(a.isChecked() for a in pieces.values()))
-        before=w.project.to_dict()
-        pieces[38].setChecked(False)
-        self.assertEqual(w.drum_lane.thumbnails().visible_pitches(w.thumbnail_hidden_pitches),(36,))
-        self.assertEqual(w.project.to_dict(),before)
-        w.change_language('en',persist=False);w.populate_thumbnail_menu()
-        self.assertEqual([(a.data(),a.isChecked()) for a in w.thumbnail_menu.actions()],[(38,False),(36,True)])
-        saved=json.loads((self.folder/'preferences.json').read_text(encoding='utf8'))
-        self.assertEqual(saved['thumbnail_hidden_pitches'],[38])
-        w.replace_project(Project(drum_blocks=[DrumBlock(0,3840,'',hits=[DrumHit(200,49)])]))
+    def test_playback_follows_thumbnail_selection_and_remembers_it_when_disabled(self):
+        w = self.w
+        pitches = (35, 36, 37, 38, 40, 42, 49)
+        block = DrumBlock(0, 3840, '', hits=[DrumHit(240 * i, p) for i, p in enumerate(pitches)])
+        w.replace_project(Project(drum_blocks=[block]))
+        before = w.project.to_dict()
         w.populate_thumbnail_menu()
-        self.assertEqual([(a.data(),a.isChecked()) for a in w.thumbnail_menu.actions()],[(49,True)])
+        pieces = {a.data(): a for a in w.thumbnail_menu.actions()}
+        self.assertEqual(set(pieces), set(pitches))
+        self.assertEqual({p for p, a in pieces.items() if a.isChecked()}, {35, 36, 37, 38, 40})
+        self.assertTrue(w.follow_drum_thumbnail_action.isChecked())
+        self.assertEqual(w.transport.hidden_drum_pitches, w.thumbnail_hidden_pitches)
+        pieces[42].setChecked(True)
+        pieces[38].setChecked(False)
+        chosen = {35, 36, 37, 40, 42}
+        self.assertEqual(set(pitches) - w.transport.hidden_drum_pitches, chosen)
+        w.follow_drum_thumbnail_action.setChecked(False)
+        self.assertFalse(w.transport.hidden_drum_pitches)
+        self.assertEqual(set(w.drum_lane.thumbnails().visible_pitches(w.thumbnail_hidden_pitches)), chosen)
+        self.assertEqual(w.project.to_dict(), before)
+
+        w.change_language('en', persist=False)
+        other = MainWindow(w.project)
+        self.addCleanup(self.close, other)
+        self.assertFalse(other.follow_drum_thumbnail_action.isChecked())
+        self.assertFalse(other.transport.hidden_drum_pitches)
+        other.follow_drum_thumbnail_action.setChecked(True)
+        self.assertEqual(set(pitches) - other.transport.hidden_drum_pitches, chosen)
+        other.replace_project(Project(drum_blocks=[DrumBlock(0, 3840, '', hits=[DrumHit(200, 49)])]))
+        other.populate_thumbnail_menu()
+        self.assertEqual([(a.data(), a.isChecked()) for a in other.thumbnail_menu.actions()], [(49, False)])
+
+    def test_legacy_thumbnail_selection_applies_to_playback(self):
+        path = self.folder / 'preferences.json'
+        path.write_text(json.dumps({'thumbnail_hidden_pitches': [38]}), encoding='utf8')
+        restored = MainWindow(self.project)
+        self.addCleanup(self.close, restored)
+        self.assertTrue(restored.follow_drum_thumbnail_action.isChecked())
+        self.assertEqual(restored.thumbnail_hidden_pitches, {38})
+        self.assertEqual(restored.transport.hidden_drum_pitches, {38})
 
     def test_floating_views_follow_local_lane_and_keep_disabled_policy_after_restart(self):
         w=self.w

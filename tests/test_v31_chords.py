@@ -7,7 +7,7 @@ from lingfeng.music.chord_operations import change_chords, chord_details, contex
 from lingfeng.music.chord_spelling import scale_tones, NATURALS, Tone
 from lingfeng.ui.dialogs import ChordDialog
 from lingfeng.music.rhythm import analyze, regenerate, Rhythm
-from tests.music_reference import bar_events
+from tests.music_reference import bar_events, project_for_pattern
 
 APP=QApplication.instance() or QApplication([])
 
@@ -29,16 +29,17 @@ class QualityTests(unittest.TestCase):
                 for field in ('start','duration','root','bass','id','flat','gate','velocity','octave','custom_rhythm'):
                     self.assertEqual(getattr(c,field),getattr(original,field),field)
 
-    def test_every_named_pattern_uses_full_bar_phase_with_new_quality(self):
+    def test_explicit_quality_edit_preserves_performed_onsets_and_velocities(self):
         for pattern in PATTERNS:
             with self.subTest(pattern=pattern):
-                p=Project();base=Chord(300,6500,57,'m',bass=0,pattern=pattern,gate=.8,velocity=77)
+                p=project_for_pattern(pattern);base=Chord(300,6500,57,'m',bass=0,pattern=pattern,gate=.8,velocity=77)
                 c=regenerate(base,base.start,base.end,p,Rhythm(pattern,tuple(base.pitches),base.gate));p.chords=[c]
                 self.assertEqual(analyze(c,p).pattern,pattern)
+                before={(n.start,n.velocity) for n in c.notes}
                 change_chords(p,{c.id},'quality:m9')
                 self.assertEqual((c.pattern,c.bass,c.gate,c.velocity), (pattern,None,.8,77))
-                self.assertEqual(analyze(c,p).pattern,pattern)
-                self.assertEqual(events(c),bar_events(c,p,c.start,c.end));p.validate()
+                self.assertEqual({(n.start,n.velocity) for n in c.notes},before)
+                self.assertEqual(c.quality,'m9');p.validate()
 
     def test_custom_rhythm_keeps_event_timing_and_lock(self):
         for locked in (False,True):
@@ -56,8 +57,8 @@ class QualityTests(unittest.TestCase):
         try:
             self.assertTrue(dialog.regenerate.isChecked())
             dialog.quality.setCurrentIndex(dialog.quality.findData('m7'));result=dialog.value()
-            self.assertEqual(analyze(result,p).pattern,'quarters')
-            self.assertEqual(events(result),bar_events(result,p,result.start,result.end))
+            self.assertEqual(events(result),[(PPQ,2*PPQ,pitch,c.velocity) for pitch in (45,60,64,67,69)])
+            self.assertEqual({n.start for n in result.notes},{0})
             self.assertEqual(c,before)
         finally:dialog.deleteLater()
 
@@ -77,7 +78,7 @@ class QualityTests(unittest.TestCase):
         c=Chord(0,1920,48,'7',bass=10,custom_rhythm=True,
             notes=[Note(0,1500,46),Note(0,320,60),Note(130,290,64),Note(710,570,67),Note(950,310,70)])
         p.chords=[c];change_chords(p,{c.id},'quality:')
-        self.assertEqual([n.pitch for n in c.notes],[48,60,64,67]);self.assertIsNone(c.bass)
+        self.assertEqual([n.pitch for n in c.notes],[36,60,64,67]);self.assertIsNone(c.bass)
 
     def test_root_change_then_quality_edit_keeps_actual_low_register(self):
         p=Project();c=Chord(0,2*PPQ,pattern='quarters');c.materialize();p.chords=[c]
@@ -92,10 +93,10 @@ class QualityTests(unittest.TestCase):
         p=Project();c=Chord(0,2*PPQ,48,'maj9',bass=4,pattern='quarters',
             notes=[Note(t,864,p) for t in (0,PPQ) for p in (40,60,64,67,71,74)])
         p.chords=[c];change_chords(p,{c.id},'quality:add2')
-        self.assertEqual(sorted({n.pitch for n in c.notes}),[36,48,50,52,55])
+        self.assertEqual(sorted({n.pitch for n in c.notes}),[36,60,62,64,67])
         self.assertIsNone(c.bass);self.assertEqual(analyze(c,p).pattern,'quarters')
         change_chords(p,{c.id},'quality:m7')
-        self.assertEqual(sorted({n.pitch for n in c.notes}),[36,48,51,55,58])
+        self.assertEqual(sorted({n.pitch for n in c.notes}),[36,60,63,67,70])
         self.assertIsNone(c.bass);self.assertEqual(analyze(c,p).pattern,'quarters')
 
     def test_standard_voicings_still_match_default_for_every_quality_pair(self):

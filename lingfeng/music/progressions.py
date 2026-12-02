@@ -9,13 +9,14 @@ import copy
 import re
 
 from lingfeng.music.model import Chord, Note, MAJOR, QUALITIES, PATTERNS, PPQ, uid
-from lingfeng.music.quality_catalog import QUALITY_RELATIONS, TSUMUGI_ADDITIONS
+from lingfeng.music.quality_catalog import QUALITY_RELATIONS, TSUMUGI_ALIASES, written_quality
+from lingfeng.music.chord_spelling import LETTERS, NATURALS, Tone, accidental, scale_tones, single_accidental_tone
 from lingfeng.music.chord_aliases import parse_symbol, quality_from_suffix
 
 from lingfeng.platform.i18n import tr
 from lingfeng.platform.chord_preferences import display_context
 
-from lingfeng.music.progression_catalog import HOOKTHEORY_RECIPES, CATALOG_VERSION
+from lingfeng.music.progression_catalog import HOOKTHEORY_RECIPES, MOOD_RECIPES, CATALOG_VERSION
 from lingfeng.music.catalog_tags import unique_tags
 from lingfeng.music.cycles import bar_signatures, complete_bar_range, complete_cycle, cycle_summary
 
@@ -26,11 +27,16 @@ DEFAULT_PRESETS=[{'name':name,'sequence':sequence} for name,sequence,_ in HOOKTH
     {'name':'IV – V – iii7 – vi','sequence':'IV V iii7 vi'},
     {'name':'I – IV – V','sequence':'I IV V'},
 ]
+BUILTIN_SOURCES = {(entry['name'], entry['sequence']): '伶风' for entry in DEFAULT_PRESETS}
+BUILTIN_SOURCES.update({(name, sequence): 'Hooktheory' for name, sequence, _ in HOOKTHEORY_RECIPES})
+BUILTIN_SOURCES.update(dict.fromkeys(MOOD_RECIPES, 'Super Simple Chords'))
+DEFAULT_PRESETS.extend(dict(name=name, sequence=sequence) for name, sequence in MOOD_RECIPES)
 
 ROMANS=('I','II','III','IV','V','VI','VII')
+_ROMAN_ROOT = re.compile(r'([b#]?)([ivIV]+)')
 
 def tokens(text):
-    parts=[p for p in re.split(r'[\s;；|→–—]+|[,，](?![^()]*\))|-(?=[b#]?[ivIV])',text.strip()) if p]
+    parts=[p for p in re.split(r'[\s;；|→–—]+|[,，](?![^()]*\))|-(?=[b#♭♯]?[ivIV])',text.strip()) if p]
     if not 1<=len(parts)<=128:raise ValueError(tr('和弦进行须包含 1–128 个罗马数字和弦。'))
     for token in parts:resolve(token,0)
     return parts
@@ -46,10 +52,11 @@ def resolve(token,tonic):
     original_tonic=tonic
     body=main if bm else token
     base,secondary,target=body.partition('/')
-    m=re.fullmatch(r'([b#]?)([ivIV]+)(.*)',base)
+    m=_ROMAN_ROOT.match(base)
     if not m or m[2].upper() not in ROMANS:raise ValueError(tr('无效的罗马数字和弦：{0}',token))
-    accidental,roman,suffix=m.groups()
-    degree=ROMANS.index(roman.upper());root=(MAJOR[degree]+(-1 if accidental=='b' else 1 if accidental=='#' else 0))%12
+    signs,roman=m.groups()
+    suffix=base[m.end():]
+    degree=ROMANS.index(roman.upper());root=(MAJOR[degree]+signs.count('#')-signs.count('b'))%12
     quality={'M7':'maj7','M9':'maj9','M':'','°':'dim','°7':'dim7','ø7':'m7b5','+':'aug'}.get(suffix,suffix)
     if roman.islower():
         # Lowercase Roman roots imply a minor third for every extended quality.
@@ -64,11 +71,13 @@ def resolve(token,tonic):
     if quality not in QUALITIES:raise ValueError(tr('无效的罗马数字和弦：{0}',token))
     bass_pc=(original_tonic+MAJOR[int(bm[2])-1]+(-1 if bm[1]=='b' else 1 if bm[1]=='#' else 0))%12 if bm else None
     if secondary:tonic=resolve(target,tonic).root%12
-    if quality in ('add2', '7#9b13') or quality in TSUMUGI_ADDITIONS:
+    result=Chord(0,PPQ,48+(tonic+root)%12,quality,bass_pc)
+    if '@' in quality:
+        return result
+    if quality in ('add2', '7#9b13') or quality in TSUMUGI_ALIASES:
         QualityManager().set_quality(quality, QUALITY_RELATIONS[quality])
     pc=PyChord('C'+quality);pc.transpose((tonic+root)%12)
     actual=pc.components(visible=False)
-    result=Chord(0,PPQ,48+(tonic+root)%12,quality,bass_pc)
     if set(p%12 for p in actual)!={p%12 for p in result.pitches if bass_pc is None or p%12!=bass_pc} and bass_pc is None:
         raise ValueError(tr('和弦音程不受支持：{0}',token))
     return result
@@ -81,9 +90,9 @@ def progression_key(text):
     result=[]
     for token in tokens(text):
         normalized=token.replace('♭','b').replace('♯','#')
-        match=re.match(r'([b#]?)([ivIV]+)',normalized)
+        match=_ROMAN_ROOT.match(normalized)
         chord=resolve(token,0)
-        result.append((ROMANS.index(match[2].upper()),{'b':-1,'':0,'#':1}[match[1]],
+        result.append((ROMANS.index(match[2].upper()),match[1].count('#')-match[1].count('b'),
                        tuple(QUALITIES).index(chord.quality),normalized.partition('/')[2]))
     return tuple(result)
 
@@ -91,7 +100,7 @@ def preset_label(entry):
     sequence=progression_label(entry['sequence'])
     return sequence if entry['name']==sequence else entry['name']+': '+sequence
 
-def make_preset(sequence,name='',tags=(),*,cycle=None):
+def make_preset(sequence,name='',tags=(),*,cycle=None,meters=(),user_created=False):
     parts=tokens(sequence);name=name.strip()[:120]
     from lingfeng.platform.chord_preferences import custom_aliases
     aliases=custom_aliases()
@@ -109,6 +118,13 @@ def make_preset(sequence,name='',tags=(),*,cycle=None):
             if tokens(name)==parts:name=' – '.join(parts)
         except ValueError:pass
     entry=dict(name=name,sequence=' '.join(parts))
+    if user_created and (name,entry['sequence']) in BUILTIN_SOURCES:
+        entry['source']='user'
+    from lingfeng.music.texture_catalog import ALL_METERS
+    if isinstance(meters,(tuple,list,set)):
+        valid = {tuple(m) for m in meters if isinstance(m,(list,tuple)) and len(m)==2
+                 and all(type(v) is int for v in m) and tuple(m) in ALL_METERS}
+        if valid:entry['meters']=[list(m) for m in sorted(valid)]
     if isinstance(cycle,dict):
         bars, repeats, chords = (cycle.get(key) for key in ('bars','repeats','chords'))
         if (all(type(n) is int and n>0 for n in (bars,repeats,chords))
@@ -133,13 +149,18 @@ def recipe_summary(entry):
     return text
 
 
+def progression_source(entry):
+    if entry.get('source')=='user':return '用户自定义'
+    return BUILTIN_SOURCES.get((entry['name'],entry['sequence']), '用户自定义')
+
+
 def progression_tags(entry):
     result=list(entry.get('tags',()))
     if any(entry['name']==name and entry['sequence']==sequence for name,sequence,_ in HOOKTHEORY_RECIPES):
         result.append('Hooktheory')
     parts=entry['sequence'].split()
     if any(re.search(r'/[b#]?[1-7]$',p) for p in parts):result.append(tr('指定低音'))
-    if any(re.search(r'/[b#]?[ivIV]',p) for p in parts):result.append(tr('副属和弦'))
+    if any(re.search(r'/[b#♭♯]?[ivIV]',p) for p in parts):result.append(tr('副属和弦'))
     if any('7' in p.split('/')[0] for p in parts):result.append(tr('七和弦'))
     return list(dict.fromkeys(result))
 
@@ -150,21 +171,26 @@ def presets(values):
     for entry in values:
         try:
             if not isinstance(entry,dict) or not isinstance(entry.get('name',''),str) or not isinstance(entry.get('sequence'),str):continue
-            valid.append(make_preset(entry['sequence'],entry.get('name',''),entry.get('tags',()),cycle=entry.get('cycle')))
+            valid.append(make_preset(entry['sequence'],entry.get('name',''),entry.get('tags',()),
+                                     cycle=entry.get('cycle'),meters=entry.get('meters',())))
+            if entry.get('source')=='user':valid[-1]['source']='user'
         except (ValueError,KeyError,TypeError):continue
     return sorted(valid,key=lambda x:(progression_key(x['sequence']),x['name'].casefold())) if valid else presets(DEFAULT_PRESETS)
 
 def load_library(values,version=0):
     """Add this catalogue once; retain custom names, edits and later deletions."""
-    library=presets(None if values==[] and not (isinstance(version,int) and version>=CATALOG_VERSION) else values)
-    if isinstance(version,int) and version>=CATALOG_VERSION:return library
-    for name,sequence,_ in HOOKTHEORY_RECIPES:
+    version=version if type(version) is int else 0
+    library=presets(None if values==[] and version<1 else values)
+    if version>=CATALOG_VERSION:return library
+    for name,sequence,_ in (HOOKTHEORY_RECIPES if version<1 else ()):
         entry=make_preset(sequence,name)
         matches=[i for i,x in enumerate(library) if x['sequence']==entry['sequence']]
         anonymous=next((i for i in matches if library[i]['name']==progression_label(sequence) and 'cycle' not in library[i]),None)
         if anonymous is not None:
             library[anonymous]=make_preset(sequence,name,library[anonymous].get('tags',()))
         elif not any(library[i]['name']==entry['name'] for i in matches):library.append(entry)
+    existing={(entry['name'],entry['sequence']) for entry in library}
+    library.extend(make_preset(seq,name) for name,seq in MOOD_RECIPES if (name,seq) not in existing)
     return presets(library)
 
 def root_identity(token):
@@ -177,21 +203,55 @@ def root_identity(token):
     main,sep,bass=normalized.rpartition('/')
     if sep and re.fullmatch(r'[b#]?[1-7]',bass):normalized=main
     base,sep,target=normalized.partition('/')
-    match=re.match(r'([b#]?)([ivIV]+)',base)
-    degree=ROMANS.index(match[2].upper());alter={'b':-1,'':0,'#':1}[match[1]]
+    match=_ROMAN_ROOT.match(base)
+    degree=ROMANS.index(match[2].upper());alter=match[1].count('#')-match[1].count('b')
     if not sep:return degree,alter
     td,ta=root_identity(target);pc=(MAJOR[degree]+alter+MAJOR[td]+ta)%12
     degree=(degree+td)%7;alter=(pc-MAJOR[degree]+6)%12-6
     return degree,alter
 
-def matches_roots(sequence,query):
-    if not query.strip():return True
-    wanted=[root_identity(t) for t in tokens(query)];position=0
-    for token in tokens(sequence):
-        if root_identity(token)==wanted[position]:
-            position+=1
-            if position==len(wanted):return True
-    return False
+def root_match_rank(sequence, wanted, *, enharmonic=True):
+    """Return the best ordered root match, or None when no alignment fits."""
+    roots = [root_identity(t) for t in tokens(sequence)]
+    if not wanted:
+        return (0, 0, 0, 0)
+    if len(wanted) > len(roots):
+        return None
+    wanted_pitches = [(MAJOR[degree] + alter) % 12 for degree, alter in wanted]
+    # At each prefix length keep (substitutions, -start). For any future end,
+    # fewer substitutions win, then the latest start gives the tightest span.
+    prefixes = [None] * len(wanted)
+    best = None
+    for end, root in enumerate(roots):
+        degree, alter = root
+        pitch = (MAJOR[degree] + alter) % 12
+        # Walk backwards so one chord cannot satisfy two query positions.
+        for step in range(min(end + 1, len(wanted)), 0, -1):
+            substitute = root != wanted[step - 1]
+            if substitute and (not enharmonic or abs(alter) > 1 or abs(wanted[step - 1][1]) > 1
+                               or pitch != wanted_pitches[step - 1]):
+                continue
+            previous = (0, -end) if step == 1 else prefixes[step - 1]
+            if previous is None:
+                continue
+            substitutions, neg_start = previous
+            prefix = (substitutions + substitute, neg_start)
+            if step == len(wanted):
+                start = -neg_start
+                skipped = end - start + 1 - len(wanted)
+                rank = (prefix[0], skipped, len(roots), start)
+                if best is None or rank < best:
+                    best = rank
+            elif prefixes[step] is None or prefix < prefixes[step]:
+                prefixes[step] = prefix
+    return best
+
+
+def matches_roots(sequence, query, *, enharmonic=True):
+    if not query.strip():
+        return True
+    wanted = [root_identity(t) for t in tokens(query)]
+    return root_match_rank(sequence, wanted, enharmonic=enharmonic) is not None
 
 def targets(project,cid,count):
     ordered=sorted(project.chords,key=lambda c:c.start)
@@ -199,25 +259,33 @@ def targets(project,cid,count):
     return [] if index is None else ordered[index:index+count]
 
 def common_patterns(project,chords):
-    from lingfeng.music.rhythm import supports
-    return [key for key in PATTERNS if all(supports(key,project,c.start) for c in chords)]
+    from lingfeng.music.rhythm import meters_in_span
+    from lingfeng.music.texture_catalog import PATTERN_METERS
+    meters=set().union(*(meters_in_span(project,c.start,c.end) for c in chords))
+    return [key for key in PATTERNS if meters.issubset(PATTERN_METERS[key])]
 
-def apply(project,cid,text,keep_rhythm=True,pattern='block',velocity=None,gate=None,tonic=None):
-    from lingfeng.music.rhythm import analyze_performed, Rhythm, regenerate
+def apply(project,cid,text,keep_rhythm=False,pattern='block',velocity=None,gate=None,tonic=None,tonic_name=None):
+    from lingfeng.music.rhythm import Rhythm, regenerate
     from lingfeng.platform.chord_preferences import default_velocity
     velocity=default_velocity('harmony') if velocity is None else velocity
     sequence=tokens(text);destinations=targets(project,cid,len(sequence))
     if not destinations:raise ValueError(tr('请选择起始和弦。'))
-    if tonic is None:
-        tonic=display_context(project.context_at(destinations[0].start)).tonic
+    reference=display_context(project.context_at(destinations[0].start))
+    if tonic is None:tonic=reference.tonic
+    if tonic_name is None:
+        mode=reference.mode if reference.tonic%12==tonic%12 else 'Ionian'
+        tonic_name=scale_tones(tonic%12,mode)[0].name
     if pattern not in common_patterns(project,destinations):raise ValueError(tr('节奏型必须适用于所有目标拍号。'))
     ids=[]
     for old,token in zip(destinations,sequence):
         semantic=resolve(token,tonic)
-        rhythm=analyze_performed(old,project) if keep_rhythm else None
         c=copy.deepcopy(old);c.root=semantic.root;c.quality=semantic.quality;c.bass=semantic.bass;c.recognized=True;c.custom_rhythm=False
+        tone=_recipe_tone(c.root,root_identity(token)[0],tonic_name)
+        c.root_accidental=tone.alteration
+        c.instrument_symbol_preference=None
         c.recognition_disabled=False;c.marked=False
-        c.pattern=rhythm.pattern if rhythm else pattern;c.gate=gate if gate is not None else rhythm.gate if rhythm else old.gate
+        c.pattern=pattern;c.gate=gate if gate is not None else old.gate
+        c.bass_unknown=False
         c.velocity=velocity
         generated=regenerate(c,c.start,c.end,project,Rhythm(c.pattern,tuple(c.pitches),c.gate),explicit=True)
         if generated is None:raise ValueError(tr('无法生成该拍号的和弦节奏型。'))
@@ -236,7 +304,8 @@ def capture(project,ids,tonic=None,*,context_tick=None):
     if tonic%12==reference.tonic%12:mode=reference.mode
     elif tonic%12==context.tonic%12:mode=context.mode
     else:mode='Ionian'
-    return ' '.join(c.roman(tonic,c.flat,mode).replace('♭','b').replace('♯','#') for c in ordered)
+    return ' '.join(c.roman(tonic,c.flat,mode,root_context=context).removesuffix('/?').replace('♭','b').replace('♯','#')
+                    for c in ordered)
 
 
 def capture_preset(project,ids,tonic=None,*,context_tick=None,bounds=None):
@@ -252,15 +321,17 @@ def capture_preset(project,ids,tonic=None,*,context_tick=None,bounds=None):
         bounds=selected[0].start,selected[-1].end
     ids={c.id for c in named}
     rendered=capture(project,ids,tonic,context_tick=context_tick)
+    from lingfeng.music.rhythm import meters_in_span
+    meters=meters_in_span(project,*bounds)
     if section_bounds:
         starts=project.starts
         if not 0<=bounds[0]<bounds[1]<=starts[-1]:
             raise ValueError(tr('小节范围无效。'))
         if bounds[0] not in starts or bounds[1] not in starts:
-            return make_preset(rendered)
+            return make_preset(rendered,meters=meters,user_created=True)
     first,end=complete_bar_range(project,*bounds)
     cycle=performed_cycle(project,first,end,named,rendered.split(),project.harmony_notes())
-    return make_preset(rendered,cycle=cycle)
+    return make_preset(rendered,cycle=cycle,meters=meters,user_created=True)
 
 
 def performed_cycle(project,first,end,named,parts,played):
@@ -287,16 +358,34 @@ def selection_root_query(project,ids,tonic=None):
         result.append(('b'*(-alter) if alter<0 else '#' * alter)+ROMANS[degree])
     return ' '.join(result)
 
-def search_recipe(query,tonic):
+def _recipe_tone(pitch, degree, tonic_name):
+    letter = (LETTERS.index(tonic_name[0]) + degree) % 7
+    return single_accidental_tone(Tone(letter, accidental(pitch % 12, NATURALS[letter])))
+
+def recipe_chord_name(token, tonic, tonic_name):
+    """Spell the root and numeric slash bass on the recipe's written degrees."""
+    chord = resolve(token, tonic)
+    degree, _ = root_identity(token)
+    name = _recipe_tone(chord.root, degree, tonic_name).name + written_quality(chord.quality)
+    if chord.bass is not None:
+        name += '/' + _recipe_tone(chord.bass, int(token[-1]) - 1, tonic_name).name
+    return name
+
+def search_recipe(query,tonic,tonic_name=None):
     """Accept Roman relations or literal chord names interpreted at this tonic."""
     try:return ' '.join(tokens(query))
     except ValueError as roman_error:
         parts=[p for p in re.split(r'[\s;；|→–—]+|[,，](?![^()]*\))|-(?=[A-G])',query.strip()) if p]
         if not 1<=len(parts)<=128:raise roman_error
+        tonic_name = tonic_name or scale_tones(tonic % 12, 'Ionian')[0].name
         result=[]
         for part in parts:
             chord=parse_symbol(part)
             if chord is None:raise roman_error from None
-            root,_,_,flat=chord
-            result.append(Chord(0,PPQ,48+root).roman(tonic,flat=flat).replace('♭','b').replace('♯','#'))
+            root = chord[0]
+            degree = (LETTERS.index(part[0].upper()) - LETTERS.index(tonic_name[0])) % 7
+            alter = accidental((root - tonic) % 12, MAJOR[degree])
+            if abs(alter)>1 or re.match(r'^[A-Ga-g][#b♯♭]{2}',part):
+                raise ValueError(tr('根音音名和相对所选主音的级数都最多只能带一个升降号。'))
+            result.append('#' * alter + 'b' * -alter + ROMANS[degree])
         return ' '.join(result)

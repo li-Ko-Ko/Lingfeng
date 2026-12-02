@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from PySide6.QtCore import Qt,QTimer,QSignalBlocker,Signal
 from PySide6.QtGui import QFont,QAction,QKeySequence,QShortcut,QIcon,QActionGroup
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel, QPushButton, QToolButton, QComboBox, QCheckBox, QStackedWidget, QSplitter, QFileDialog, QMessageBox, QInputDialog, QDialog, QDialogButtonBox, QMenu, QMenuBar, QSizePolicy, QSlider, QWidgetAction, QFormLayout, QAbstractSpinBox
+from PySide6.QtWidgets import QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel, QPushButton, QToolButton, QComboBox, QCheckBox, QStackedWidget, QSplitter, QFileDialog, QMessageBox, QInputDialog, QDialog, QDialogButtonBox, QMenu, QMenuBar, QSizePolicy, QSlider, QWidgetAction, QFormLayout
 from lingfeng.music.model import Project, PPQ, FONT_SIZE_MAX, pitch_name, uid, demo_project
 from lingfeng.engraving.compatibility import melody_overlap, traditional_conflicts
 from lingfeng.ui.piano_roll import (
@@ -14,7 +14,7 @@ from lingfeng.ui.piano_roll import (
 )
 from lingfeng.ui.score_view import ScoreView
 from lingfeng.ui.dialogs import NoteDialog, ChordDialog, MarkerDialog, SoundSettingsDialog
-from lingfeng.ui.controls import DurationSelector, GridSelector, RollViewControls, IconButton, SizeControl, FontSizeControl
+from lingfeng.ui.controls import DurationSelector, GridSelector, RollViewControls, IconButton, SizeControl, FontSizeControl, TempoControl
 from lingfeng.ui.theme import stylesheet, apply_theme, is_dark
 from lingfeng.audio.transport import Transport
 from lingfeng.engraving.notation import ScoreLayout
@@ -90,7 +90,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         load_chord_preferences(preferences)
         from lingfeng.platform.rhythm_preferences import load_preferences as load_rhythm_preferences
         load_rhythm_preferences(preferences)
-        self.project.rescan_instrument_recognition()
+        self.project.rescan_harmony()
         from lingfeng.platform.context_menu_preferences import load_preferences as load_context_menu_preferences
         load_context_menu_preferences(preferences)
         from lingfeng.music.chord_operations import set_quality_order
@@ -112,8 +112,9 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.midi_import_triplets=normalize_triplet_denominators(preferences.get('midi_import_triplets'))
         self.chord_highlight_enabled=preferences.get('chord_highlight_enabled',True) is not False
         self.highlight_policy='follow' if preferences.get('highlight_policy')=='follow' else 'always'
-        hidden=preferences.get('thumbnail_hidden_pitches',[])
-        self.thumbnail_hidden_pitches={p for p in hidden if type(p) is int and 0<=p<=127} if isinstance(hidden,list) else set()
+        from lingfeng.ui.drum_thumbnail import hidden_thumbnail_pitches
+        self.thumbnail_hidden_pitches=hidden_thumbnail_pitches(preferences)
+        self.follow_drum_thumbnail=preferences.get('follow_drum_thumbnail') is not False
         label=preferences.get('drum_note_label')
         self.drum_note_label=label if label in ('name','velocity') else 'off'
         self.drum_velocity_visible=preferences.get('drum_velocity_visible',True) is not False
@@ -139,6 +140,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.roll_wheel_speed=max(WHEEL_SCROLL_MIN,min(WHEEL_SCROLL_MAX,speed)) if type(speed) in (float,int) else WHEEL_SCROLL_DEFAULT
         self.language_filter=DialogLanguageFilter(self);QApplication.instance().installEventFilter(self.language_filter)
         self.build_ui();self.build_menu();self.refresh();self.set_theme(preferences.get('theme','light'));self.enable_native_frame()
+        self.sync_thumbnail_playback()
         from lingfeng.audio.midi_input import MidiInputController
         self.midi_input=MidiInputController(self)
         self.timer=QTimer(self);self.timer.setTimerType(Qt.TimerType.PreciseTimer);self.timer.setInterval(8);self.timer.timeout.connect(self.playback_tick);self.timer.start()
@@ -163,7 +165,9 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.replay_button=IconButton('replay');self.replay_button.activated.connect(self.replay);self.replay_button.doubleActivated.connect(self.return_to_start);h.addWidget(self.replay_button)
         self.loop=QCheckBox(tr('循环选区'));self.loop.toggled.connect(self.change_loop);h.addWidget(self.loop)
         self.follow_playhead=QCheckBox(tr('跟随播放游标'));self.follow_playhead.setChecked(True);self.follow_playhead.setToolTip(tr('勾选时定位到当前游标，播放时继续跟随。已同步的窗口共用跟随设置。'));h.addWidget(self.follow_playhead)
-        self.bpm=SizeControl(100,20,300);self.bpm.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.PlusMinus);self.bpm.setRange(20,300);self.bpm.setValue(self.project.bpm);self.bpm.setSuffix(' BPM');self.bpm.valueChanged.connect(self.set_bpm);self.bpm.setFixedWidth(108);h.addWidget(self.bpm)
+        self.tempo_control = TempoControl(self)
+        self.bpm = self.tempo_control.rate
+        h.addWidget(self.tempo_control)
         main.addWidget(header)
         self.stack=QStackedWidget();main.addWidget(self.stack,1)
         self.compose=QWidget();self.compose_layout=QVBoxLayout(self.compose);self.compose_layout.setContentsMargins(16,14,16,12);self.stack.addWidget(self.compose)
@@ -326,18 +330,30 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.repeat_project_action.toggled.connect(self.change_repeat_project)
         chords=settings.addMenu(tr('和弦'))
         action(chords,tr('和弦性质…'),self.chord_preferences)
+        action(chords,tr('和弦识别音域…'),self.chord_scan_preferences)
         action(chords,tr('和弦音级快捷键…'),self.chord_degree_shortcuts)
         chords.addAction(progressions_action)
-        from lingfeng.platform.rhythm_preferences import enabled as rhythm_recognition_enabled
-        self.rhythm_recognition_action=chords.addAction(tr('和弦伴奏节奏型识别'))
-        self.rhythm_recognition_action.setCheckable(True);self.rhythm_recognition_action.setChecked(rhythm_recognition_enabled())
-        self.rhythm_recognition_action.setToolTip(tr('关闭后停止所有自动节奏型识别，和弦轨隐藏节奏型；编辑保留实际 MIDI。重新开启后沿用各和弦的独立识别设置。'))
-        self.rhythm_recognition_action.toggled.connect(self.change_rhythm_recognition)
         from lingfeng.platform.chord_preferences import include_instrument_in_recognition
         self.instrument_recognition_action=chords.addAction(tr('和弦识别包含旋律 2'))
         self.instrument_recognition_action.setCheckable(True)
         self.instrument_recognition_action.setChecked(include_instrument_in_recognition())
         self.instrument_recognition_action.toggled.connect(self.change_instrument_recognition)
+        rhythm=settings.addMenu(tr('节奏'))
+        action(rhythm,tr('节奏块缩略图鼓件'),self.edit_thumbnail_pieces)
+        self.follow_drum_thumbnail_action=rhythm.addAction(tr('播放跟随节奏块缩略图'))
+        self.follow_drum_thumbnail_action.setCheckable(True)
+        self.follow_drum_thumbnail_action.setChecked(self.follow_drum_thumbnail)
+        self.follow_drum_thumbnail_action.setToolTip(tr('开启时，工程播放和节奏块试听只播放缩略图勾选的鼓件。'))
+        self.follow_drum_thumbnail_action.toggled.connect(self.change_thumbnail_follow)
+        beat_lines=rhythm.addMenu(tr('拍线绘制'))
+        line_group=QActionGroup(beat_lines)
+        self.beat_line_actions={}
+        for key,label in [('grouped','按节拍分组'),('units','按拍号分母'),('off','隐藏拍线')]:
+            item=beat_lines.addAction(tr(label))
+            item.setCheckable(True);line_group.addAction(item)
+            item.setChecked(self.project.notation.get('beat_lines','grouped')==key)
+            item.triggered.connect(lambda checked,k=key:self.set_notation('beat_lines',k))
+            self.beat_line_actions[key]=item
         editing=settings.addMenu(tr('编辑与导航'))
         from lingfeng.ui.settings_dialog import wheel_speed_control, navigator_height_control
         wheel_action=action(editing,tr('卷帘滚轮速度…'),self.choose_roll_wheel_speed)
@@ -571,10 +587,33 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
             action.toggled.connect(lambda shown,p=pitch:self.change_thumbnail_piece(p,shown))
 
     def change_thumbnail_piece(self,pitch,shown):
-        if shown:self.thumbnail_hidden_pitches.discard(pitch)
-        else:self.thumbnail_hidden_pitches.add(pitch)
+        hidden=self.thumbnail_hidden_pitches
+        self.set_thumbnail_hidden_pitches(hidden-{pitch} if shown else hidden|{pitch})
+
+    def edit_thumbnail_pieces(self):
+        from lingfeng.ui.guide_dialog import ThumbnailPiecesDialog
+        dialog=ThumbnailPiecesDialog(self)
+        self.edit_setting(dialog,lambda:self.set_thumbnail_hidden_pitches(dialog.hidden_pitches()))
+
+    def set_thumbnail_hidden_pitches(self,hidden):
+        self.thumbnail_hidden_pitches=hidden
         self.thumbnailPiecesChanged.emit()
+        self.sync_thumbnail_playback()
         self.save_preferences()
+
+    def change_thumbnail_follow(self,enabled):
+        self.follow_drum_thumbnail=enabled
+        self.sync_thumbnail_playback()
+        self.save_preferences()
+
+    def sync_thumbnail_playback(self):
+        hidden=frozenset(self.thumbnail_hidden_pitches) if self.follow_drum_thumbnail else frozenset()
+        if self.transport.hidden_drum_pitches==hidden:return
+        self.transport.hidden_drum_pitches=hidden
+        self.transport.revise(self.project)
+        if self.drum_window:
+            self.drum_window.transport.hidden_drum_pitches=hidden
+            if self.drum_window.transport.playing:self.drum_window.sync_cycle_preview()
 
     def change_chord_ruler(self,value):
         self.chord_ruler_scale=value
@@ -699,7 +738,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.loading=True
         self.subtitle.setText(self.project.title+(tr('  ·  未保存') if self.dirty else tr('  ·  本地项目')))
         self.setWindowTitle(f"{self.project.title}{' *' if self.dirty else ''} — {'Lingfeng' if self.language=='en' else '伶风'}")
-        self.bpm.setValue(self.project.bpm)
+        self.tempo_control.sync(self.project)
         for key,slider in self.volume_sliders.items():
             volume=self.project.volume_for(key)
             slider.setValue(volume);self.volume_labels[key].setText(str(volume))
@@ -714,6 +753,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         for key,check in self.score_tracks.items():check.setChecked(self.project.notation.get(key,True))
         self.score_style.setCurrentIndex(self.score_style.findData(self.project.notation['style']));self.perline.setCurrentIndex(self.perline.findData(self.project.notation['per_line']))
         self.update_score_style_options()
+        self.beat_line_actions[self.project.notation.get('beat_lines','grouped')].setChecked(True)
         self.rowgap.setValue(self.project.notation['row_gap']);self.system_gap.setValue(self.project.notation.get('system_gap',12));self.circle.setChecked(self.project.notation['circles']);self.chromatic.setChecked(self.project.notation['color']);self.showlyrics.setChecked(self.project.notation['lyrics']);self.scale_lines.setChecked(self.project.notation.get('show_scale_lines',False));self.note_font.setValue(self.project.notation.get('font_size',15))
         self.compose_button.setChecked(self.workspace=='compose');self.score_button.setChecked(self.workspace=='score')
         self.rowgap.setEnabled(self.project.notation['style']!='traditional');self.rowgap.setToolTip(tr('控制立体与紧凑简谱的音高行距离；传统简谱不按音高分行。'))
@@ -1232,11 +1272,12 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if dialog.exec()==QDialog.DialogCode.Accepted:
             new=dialog.value()
             if self.mutate(tr('已更新和弦'),lambda p:p.put_chord(new),source=origin):
-                if dialog.creating and dialog.regenerate.isChecked():
-                    committed=next(c for c in self.project.chords if c.id==new.id)
-                    if committed.render_notes():
-                        self.chord_edit_options=dialog.options();self.save_preferences()
-                self.transport.audition(new.pitches,True)
+                if dialog.regenerate.isChecked():
+                    selected=dialog.options()
+                    if dialog.creating:self.chord_edit_options=selected
+                    else:self.chord_edit_options.update({k:selected[k] for k in ('bass_start','chord_start','bass_rhythm','chord_rhythm','gate')})
+                    self.save_preferences()
+                self.transport.audition(sorted({n.pitch for n in new.render_notes()}),True)
         self.restore_dialog_origin(parent,origin)
 
     def delete_chord(self,cid):self.mutate(tr('已删除和弦'),lambda p:setattr(p,'chords',[c for c in p.chords if c.id!=cid]))
@@ -1248,7 +1289,12 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
 
     def set_chord_spelling(self,cid,flat):
         if not any(c.id==cid for c in self.project.chords):return
-        def op(p):next(c for c in p.chords if c.id==cid).flat=flat
+        def op(p):
+            chord=next(c for c in p.chords if c.id==cid)
+            chord.flat=flat
+            chord.root_accidental=None
+            if chord.instrument_symbol_preference:
+                chord.instrument_symbol_preference=chord.instrument_symbol_preference[:2]
         self.mutate(tr('已切换谱面和弦的等音写法'),op,score_spellings=True)
 
     def set_notation(self,key,value):
@@ -1323,7 +1369,19 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if ok:self.mutate(tr('已更新标题'),lambda p:setattr(p,'title',title.strip() or tr('未命名作品')))
 
     def set_bpm(self,value):
-        if not self.loading:self.mutate(tr('已更新速度'),lambda p:setattr(p,'bpm',value))
+        from lingfeng.music.tempo import MIN_QPM, MAX_QPM, quarter_beats
+        if self.loading:return
+        def change(project):
+            project.bpm = max(MIN_QPM, min(MAX_QPM, value * quarter_beats(project.tempo_unit)))
+            project.printed_tempo = None
+        self.mutate(tr('已更新速度'), change)
+
+    def set_tempo_unit(self, unit):
+        if self.loading or self.project.tempo_unit == unit:return
+        def change(project):
+            project.tempo_unit = unit
+            project.printed_tempo = None
+        self.mutate(tr('已更新速度'), change)
 
     def copy_selection(self):
         lane=self.focused_drum_lane()
@@ -1441,6 +1499,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
                 'rhythm_guides':dict(self.rhythm_guides),
                 'chord_highlight_enabled':self.chord_highlight_enabled,'highlight_policy':self.highlight_policy,
                 'thumbnail_hidden_pitches':sorted(self.thumbnail_hidden_pitches),
+                'follow_drum_thumbnail':self.follow_drum_thumbnail,
                 'drum_note_label':self.drum_note_label,'drum_velocity_visible':self.drum_velocity_visible,
                 'arrangement_visibility':dict(self.arrangement_visibility),'drum_roll_lane_visible':self.drum_roll_lane_visible,
                 'drum_show_pitch':self.drum_show_pitch,
@@ -1612,13 +1671,6 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         if self.drum_window is not None:self.drum_window.refresh_display()
         self.save_preferences()
 
-    def change_rhythm_recognition(self,enabled):
-        from lingfeng.platform.rhythm_preferences import set_enabled
-        set_enabled(enabled)
-        for roll in self.editing_rolls():roll.refresh()
-        self.chord_lane.update();self.harmony_window.refresh_summary()
-        self.save_preferences()
-
     def change_instrument_recognition(self,enabled):
         from lingfeng.platform.chord_preferences import set_include_instrument_in_recognition
         set_include_instrument_in_recognition(enabled)
@@ -1643,7 +1695,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
                 controls.play.set_kind(kind)
                 buttons.append(controls.play)
                 controls.loop.blockSignals(True);controls.loop.setChecked(self.loop.isChecked());controls.loop.blockSignals(False)
-                controls.bpm.blockSignals(True);controls.bpm.setValue(self.project.bpm);controls.bpm.blockSignals(False)
+                controls.tempo_control.sync(self.project)
         label=tr('暂停' if self.transport.playing else '播放');key=self.keybindings.get('play','')
         if key:label+=' ('+key+')'
         for btn in buttons:btn.setToolTip(label);btn.setAccessibleName(label)
@@ -1743,7 +1795,8 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         from lingfeng.music.project_import import insert_project
         def insert(target):
             insert_project(target,index,project)
-            if import_tempo:target.bpm=project.bpm
+            if import_tempo:
+                target.bpm, target.tempo_unit, target.printed_tempo = project.bpm, project.tempo_unit, project.printed_tempo
         surface='score' if self.workspace=='score' else 'timeline'
         if not self.mutate(label,insert,source=surface):return False
         self.select_section_contents(index,index+len(project.measures),'bars')
@@ -1948,7 +2001,7 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         self.drum_lane.cursor=0
         self.score_view.canvas.clear_layout()
         if not p.chords:p.fill_chord_gaps()
-        p.rescan_instrument_recognition()
+        p.rescan_harmony()
         self.switch_melody_track(0);self.melody_track_state.clear()
         for roll in self.editing_rolls():roll.previous_duration=None;roll.previous_note_id=''
         self.clear_chord_move_session()
@@ -2078,6 +2131,21 @@ class MainWindow(HistoryMixin,WorkspaceMixin,QMainWindow):
         def apply():
             set_preferences({**settings_dict(),**dialog.value()});self.save_preferences()
         self.edit_setting(dialog,apply)
+
+    def chord_scan_preferences(self):
+        from lingfeng.ui.chord_settings_dialog import ChordScanDialog
+        from lingfeng.platform.chord_preferences import set_chord_scan_ranges
+        dialog = ChordScanDialog(self)
+        def apply():
+            set_chord_scan_ranges(dialog.value())
+            self.project.rescan_harmony()
+            canvas = self.score_view.canvas
+            if self.workspace == 'score' and canvas.layout is not None:
+                canvas.project.rescan_harmony()
+                canvas.rebuild(canvas.project)
+            self.refresh(score_spellings=True)
+            self.save_preferences()
+        self.edit_setting(dialog, apply)
 
     def chord_degree_shortcuts(self):
         from lingfeng.ui.chord_settings_dialog import ChordDegreeShortcutsDialog

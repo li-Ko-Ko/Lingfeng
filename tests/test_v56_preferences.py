@@ -136,9 +136,8 @@ class ChordSettingsDialogTests(unittest.TestCase):
         self.assertEqual(preferences.default_velocity('harmony'), 72)
 
     def test_full_reference_contains_each_supported_quality_and_keeps_written_degrees(self):
-        from lingfeng.music.quality_catalog import yue2_lossless_quality
         self.assertEqual(self.dialog.preview.rowCount(), len(QUALITIES))
-        self.assertEqual(self.dialog.list.count(), sum(yue2_lossless_quality(code) is not None for code in QUALITIES))
+        self.assertEqual(self.dialog.list.count(), len(QUALITIES))
         self.assertEqual(quality_formula('dim7'), '1 b3 b5 bb7')
         self.assertEqual(quality_formula('maj9'), '1 3 5 7 9')
         self.assertEqual(quality_formula('add2'), '1 2 3 5')

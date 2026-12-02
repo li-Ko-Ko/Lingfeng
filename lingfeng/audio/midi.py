@@ -86,6 +86,27 @@ def _track_names(project):
     return names
 
 
+def _export_bars(project, start, end):
+    """Yield bar starts and MIDI meters on the exported excerpt's tick axis."""
+    starts = project.starts
+    for measure, left, right in zip(project.measures, starts, starts[1:]):
+        if left >= end:
+            break
+        if right <= start:
+            continue
+        first = max(left, start)
+        numerator, denominator = measure.numerator, measure.denominator
+        # A short bar followed by another downbeat needs an explicit meter.
+        # The end-of-track event alone ends a clipped or incomplete final bar.
+        if right < end and right - first < measure.nominal_ticks:
+            for candidate in (measure.denominator, 2, 4, 8, 16):
+                units, remainder = divmod((right - first) * candidate, 4 * PPQ)
+                if not remainder and 1 <= units <= 16:
+                    numerator, denominator = units, candidate
+                    break
+        yield first - start, numerator, denominator
+
+
 def export_midi(project, path, which='both', start=0, end=None):
     project.validate()
     end=project.end if end is None else end
@@ -93,14 +114,15 @@ def export_midi(project, path, which='both', start=0, end=None):
     conductor = [(0, -3, meta(3, project.title)),
                  (0, -2, meta(0x51, round(60_000_000 / project.bpm).to_bytes(3, 'big')))]
     last_meter = None
-    for tick, measure in zip(project.starts, project.measures):
-        if tick>=end:break
-        meter = (measure.numerator, measure.denominator)
-        if tick<=start:
-            conductor=[e for e in conductor if e[1]!=-1]
-        if meter != last_meter or tick<=start:
-            conductor.append((max(0,tick-start), -1, meta(0x58, bytes([meter[0], {2:1,4:2,8:3,16:4}[meter[1]], 24, 8]))))
-            last_meter = meter
+    expected_tick = 0
+    for tick, numerator, denominator in _export_bars(project, start, end):
+        meter = numerator, denominator
+        # Re-anchor the next downbeat if the preceding span could not be
+        # expressed using any supported meter, even when its meter repeats.
+        if meter != last_meter or tick != expected_tick:
+            conductor.append((tick, -1, meta(0x58, bytes([numerator, denominator.bit_length()-1, 24, 8]))))
+        last_meter = meter
+        expected_tick = tick + 4 * PPQ * numerator // denominator
     for name,tick,_ in project.section_tick_ranges():
         if start<=tick<end:
             conductor.append((tick-start, 0, meta(6, name)))
@@ -150,7 +172,7 @@ def export_daw_bundle(project,path,which='both'):
         archive.writestr('timeline.json',json.dumps({'title':project.title,'ppq':PPQ,'bpm':project.bpm,
             'end_tick':project.end,'volumes_cc7':volumes,'audio':audio,
             'tracks':[{'role':role,'name':names[role],'channel':channel+1} for channel,role in parts],
-            'meters':[{'tick':s,'numerator':m.numerator,'denominator':m.denominator} for s,m in zip(project.starts,project.measures)],
+            'meters':[{'tick':tick,'numerator':n,'denominator':d} for tick,n,d in _export_bars(project,0,project.end)],
             'contexts':[{'tick':c.start,'tonic':c.tonic,'mode':c.mode} for c in project.contexts]},ensure_ascii=False,indent=2))
         archive.writestr('Readme.txt',f'''伶风 Lingfeng → Cakewalk Next / 其他 DAW
 

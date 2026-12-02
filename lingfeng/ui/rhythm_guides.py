@@ -6,7 +6,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPen
 
 from lingfeng.music.drums import CUE_LABELS
-from lingfeng.music.model import PPQ
+from lingfeng.music.beat_groups import ruler_spans
 from lingfeng.music.percussion import KIT_LABELS
 
 
@@ -50,12 +50,13 @@ def index_guides(project):
         if piece:
             pieces.setdefault(note.start, set()).add(piece)
     ticks = sorted(pieces)
+    beat_heads = [{t for t, _ in ruler_spans(project, i, start)}
+                  for i, start in enumerate(starts[:-1])]
     rows = []
     for tick in ticks:
         bar = bisect_right(starts, tick) - 1
         offset = tick - starts[bar]
-        beat = PPQ * 4 // project.measures[bar].denominator
-        kind = 'bar' if offset == 0 else 'beat' if offset % beat == 0 else 'subdivision'
+        kind = 'bar' if offset == 0 else 'beat' if tick in beat_heads[bar] else 'subdivision'
         rows.append((kind, tuple(sorted(pieces[tick]))))
     return ticks, rows
 

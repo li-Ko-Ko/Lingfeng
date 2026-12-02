@@ -7,13 +7,14 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLa
 from lingfeng.audio.events import DRUM_DEVICE
 from lingfeng.audio.playback import ProcessRouter
 from lingfeng.audio.transport import Transport
-from lingfeng.music.drum_styles import CLAVES, CLAVE_METERS, GROUPS, TWO_BAR_PATTERNS
+from lingfeng.music.beat_groups import beat_groups
+from lingfeng.music.drum_styles import DRUM_METERS, GROUPS, REFERENCE_METERS, SOURCES, TWO_BAR_PATTERNS
 from lingfeng.music.catalog_tags import parse_tags, set_catalog_tags
 from lingfeng.music.drums import BUILTINS, builtin_pattern
 from lingfeng.music.meter import signature
 from lingfeng.music.model import Context, DrumBlock, DrumPattern, Measure, Project, uid
-from lingfeng.platform.i18n import tr, tr_en
-from lingfeng.ui.catalog_index import CatalogIndex
+from lingfeng.platform.i18n import tr
+from lingfeng.ui.catalog_index import CatalogIndex, reference_links
 from lingfeng.ui.drum_names import preset_name
 from lingfeng.ui.pattern_preview import PatternPreview
 
@@ -34,7 +35,7 @@ class DrumPatternManager(QDialog):
             self.transport.error.connect(owner.status_message)
         self.finished.connect(self.finish_preview)
         layout = QHBoxLayout(self)
-        self.index = CatalogIndex(translate=translate)
+        self.index = CatalogIndex(translate=translate, meter_source=True)
         layout.addWidget(self.index, 1)
         details = QVBoxLayout()
         layout.addLayout(details, 1)
@@ -54,9 +55,18 @@ class DrumPatternManager(QDialog):
         tag_row.addWidget(self.tag_button)
         form.addRow(translate('自定义标签'), tag_row)
         self.meter = QLabel()
+        self.reference = QLabel()
+        self.reference.setWordWrap(True)
+        self.reference.setOpenExternalLinks(True)
         self.destination = QLabel()
         self.destination.setWordWrap(True)
         details.addWidget(self.meter)
+        details.addWidget(self.reference)
+        details.addWidget(reference_links('更多鼓型', (
+            ('Lumbeat','https://lumbeat.com/drum-machine/patterns/'),
+            ('Plastic','https://plastic.audio/drum-patterns/'),
+            ('Super Simple Drum','https://supersimpledrum.com/gallery'),
+        )))
         self.note_preview=PatternPreview()
         details.addWidget(self.note_preview)
         legend=QLabel(self.note_preview.toolTip());legend.setWordWrap(True);details.addWidget(legend)
@@ -99,7 +109,8 @@ class DrumPatternManager(QDialog):
     def refresh(self, selected=None):
         project = self.owner.project
         targets = self.target_blocks()
-        meter = signature(project, targets[0].start if targets else 0)
+        self.target_bar=project.measures[project.measure_at(targets[0].start if targets else 0)]
+        meter = self.target_bar.numerator,self.target_bar.denominator
         self.patterns = {}
         families = {key:family for family, keys in GROUPS.items() for key in keys}
         self.category.clear()
@@ -108,43 +119,43 @@ class DrumPatternManager(QDialog):
         for category in categories:
             self.category.addItem(self.translate(category), category)
         rows = []
-        tag_groups = {}
         for key,family in families.items():
-            n,d = meter if key not in CLAVES or meter in CLAVE_METERS else (4,4)
+            n,d = meter if meter in DRUM_METERS[key] else REFERENCE_METERS[key]
             self.patterns[key] = DrumPattern(BUILTINS[key],n,d,[],id=key,bars=2 if key in TWO_BAR_PATTERNS else 1,
                                              category=family,tags=list(project.catalog_tags.get('drums',{}).get(key,())))
         self.patterns.update((p.id,p) for p in project.drum_patterns)
         for key, pattern in self.patterns.items():
             built_in = key in BUILTINS
             name = preset_name(key,pattern.name)
-            source = '内置鼓型' if built_in else '工程鼓型'
-            category = self.translate(pattern.category)
-            meter_label = f'{pattern.numerator}/{pattern.denominator}'
-            cycle_label = self.translate('{0} 小节', pattern.bars)
-            tags = [self.translate(source), category, meter_label, cycle_label, *pattern.tags]
-            tag_groups.update({self.translate(source):'预设来源', category:'风格与分类',
-                               meter_label:'拍号', cycle_label:'循环长度'})
-            aliases = [key.replace('_',' '), pattern.name, tr_en(pattern.name) if built_in else '',
-                       source, tr_en(source), pattern.category, tr_en(pattern.category)]
-            rows.append((key, name, list(dict.fromkeys(t for t in tags if t)), aliases))
-        self.index.set_entries(rows, selected, tag_groups=tag_groups)
+            source = SOURCES[key][0] if built_in else '用户自定义'
+            meters = DRUM_METERS[key] if built_in else ((pattern.numerator,pattern.denominator),)
+            rows.append((key,name,meters,source))
+        self.index.set_patterns(rows, selected)
 
     def compatible(self, pattern, blocks):
         meters = {signature(self.owner.project,b.start) for b in blocks}
-        if pattern.id in CLAVES:return meters<=CLAVE_METERS
-        if pattern.id in BUILTINS:return True
+        if pattern.id in BUILTINS:return meters<=DRUM_METERS[pattern.id]
         return meters=={(pattern.numerator,pattern.denominator)}
 
     def selected_pattern(self):
         pattern = self.patterns.get(self.index.current_id())
         if pattern is not None and pattern.id in BUILTINS:
-            music = builtin_pattern(pattern.id,pattern.numerator,pattern.denominator)
+            meter=pattern.numerator,pattern.denominator
+            groups=beat_groups(self.target_bar) if meter==(self.target_bar.numerator,self.target_bar.denominator) else ()
+            music = builtin_pattern(pattern.id,*meter,groups)
             return replace(pattern,hits=music.hits)
         return pattern
 
     def show_pattern(self, key):
         pattern = self.patterns.get(key)
         built_in = key in BUILTINS
+        self.reference.setVisible(built_in)
+        if built_in:
+            author,url=SOURCES[key]
+            n,d=REFERENCE_METERS[key]
+            about=self.translate('参考拍号 {0}/{1}',n,d)
+            kind=self.translate('教学鼓型')
+            self.reference.setText(f'<a href="{url}">{author}</a> · {kind} · {about}')
         editable = pattern is not None and not built_in
         self.name.setReadOnly(not editable)
         self.category.setEnabled(editable)
@@ -166,8 +177,9 @@ class DrumPatternManager(QDialog):
         from lingfeng.ui.drum_roll import kit_name
         preview,block=self.preview_material(self.selected_pattern())
         notes=preview.drum_hits()
-        self.note_preview.set_music(notes,block.duration,(pattern.numerator,pattern.denominator),
-                                    {n.pitch:kit_name(n.pitch) for n in notes})
+        self.note_preview.set_music(notes,block.duration,preview.measures[0],
+                                    {n.pitch:kit_name(n.pitch) for n in notes},
+                                    self.owner.project.notation.get('beat_lines','grouped'))
         self.meter.setText(self.translate('鼓型预览 · {0}/{1} · {2} 小节 · {3} 次击打',
                                          pattern.numerator,pattern.denominator,pattern.bars,len(notes)))
         if blocks:
@@ -252,7 +264,10 @@ class DrumPatternManager(QDialog):
 
     def preview_material(self,pattern):
         project = self.owner.project
-        bar = Measure(pattern.numerator,pattern.denominator)
+        groups=(self.target_bar.beat_groups
+                if (pattern.numerator,pattern.denominator)==(self.target_bar.numerator,self.target_bar.denominator)
+                else ())
+        bar = Measure(pattern.numerator,pattern.denominator,beat_groups=groups)
         length = pattern.bars*bar.ticks
         block = DrumBlock(0,length,'',hits=pattern.hits,bars=pattern.bars)
         preview = Project(bpm=project.bpm,measures=[bar]*pattern.bars,contexts=[Context(0,length)],
@@ -265,6 +280,7 @@ class DrumPatternManager(QDialog):
         preview,block=self.preview_material(pattern)
         project=self.owner.project
         try:
+            self.transport.hidden_drum_pitches=self.owner.transport.hidden_drum_pitches
             self.transport.configure(project.audio)
             self.transport.set_volumes(dict(project.volumes,drums=project.drum_volume))
             self.transport.audition_drum_blocks(preview,[block])

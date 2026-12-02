@@ -1049,7 +1049,7 @@ class WorkspaceMixin:
                 self.transport.begin_chords_audition([c for c in self.project.chords if c.id in payload],self.project.bpm)
                 self.transport.end_audition(True)
         else:
-            if self.mutate(tr('已更新所选和弦'),lambda p:change_chords(p,set(payload),command),source=source) and len(payload)==1 and command!='delete' and not command.startswith('recognition_source:'):
+            if self.mutate(tr('已更新所选和弦'),lambda p:change_chords(p,set(payload),command,generation=self.chord_edit_options),source=source) and len(payload)==1 and command!='delete' and not command.startswith('recognition_source:'):
                 self.audition_chord(next(iter(payload)));self.transport.end_audition(True)
 
     def clear_chord_move_session(self):

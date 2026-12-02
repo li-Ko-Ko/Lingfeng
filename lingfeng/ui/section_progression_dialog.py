@@ -41,9 +41,11 @@ def section_progressions(project):
         first,end=bisect_right(starts,a)-1,bisect_left(starts,b)
         active=chords[bisect_right(ends,a):bisect_left(onsets,b)]
         anchor=max(a,active[0].start) if active else a
-        context=display_context(project.context_at(anchor))
+        root_context=project.context_at(anchor)
+        context=display_context(root_context)
         names=' – '.join(contextual_chord_name(project,chord,project.context_at(max(a,chord.start))) for chord in active)
-        parts=[chord.roman(context.tonic,chord.flat,context.mode) for chord in active]
+        parts=[chord.roman(context.tonic,chord.flat,context.mode,root_context=root_context)
+               for chord in active]
         roman=' – '.join(parts)
         if not active or any(chord.display_symbol is None for chord in active):
             issue=tr('只有名称可识别的和弦可以加入和弦进行。')

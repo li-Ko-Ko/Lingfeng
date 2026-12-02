@@ -30,7 +30,27 @@ Some Trends links identify only a fragment. This table follows the complete chor
 | Using the bVI to set up a V | I – bVI – V | [公开示例 / Public example](https://api.hooktheory.com/v1/songs/public/veoYjOVamdn?fields=ID,xmlData,song,jsonData) |
 | Cadencing via bVII | I – V – IV – bVII – I | [公开示例 / Public example](https://api.hooktheory.com/v1/songs/public/ZwxKNnrjged?fields=ID,xmlData,song,jsonData) |
 
+## Super Simple Chords 情绪进行
+
+2026-12-01 核对了 Playground 的情绪菜单与进行页。目录中的名称对应以下九个乐句。进行管理器按拍号和来源筛选。从工程保存的进行会记录所选区间的拍号，纯和声预设可用于任意拍号。管理器底部可打开两个网站的完整目录。[Super Simple Chords](https://supersimplechords.com/progressions) · [Hooktheory TheoryTab](https://www.hooktheory.com/theorytab)
+
+| 情绪 | 罗马数字进行 |
+| --- | --- |
+| Happy | I – V – vi – IV |
+| Dreamy | vi – IV – I – V |
+| Sweet | I – vi – IV – V |
+| Hopeful | IV – V – iii – vi |
+| Brave | I – bVII – IV – I |
+| Gentle | I – IV – I – V |
+| Wistful | i – bVI – bIII – bVII |
+| Mysterious | i – bVII – bVI – V7 |
+| Bluesy | I7 – IV7 – I7 – I7 – IV7 – IV7 – I7 – I7 – V7 – IV7 – I7 – V7 |
+
 ## 表示法 / Notation
+
+根音检索默认包含等音。扩展仅匹配音高相同且双方级数各自最多有一个升号或降号的写法。以 C 为主音时，查找 `#VI` 或 `A#` 会先列出写作 `#VI` 的进行，再列出写作 `bVII` 的进行。反向查找 `bVII` 或 `Bb` 时，后者优先。取消「包含等音根音」即可限定拼写。每条进行取最佳匹配，先比较等音替换次数，再比较命中区段内跳过的和弦数、全进行长度和首个命中位置，均以较小者优先。仍并列时沿用库内顺序。
+
+Root searches include enharmonic equivalents by default. Both roots must share a pitch class, and each degree may carry at most one sharp or flat. In C, searching for `#VI` or `A#` lists written `#VI` matches before `bVII` matches. Searching for `bVII` or `Bb` reverses that preference. Clear **Include enharmonic roots** to require the written degrees. Each progression uses its best match. Results favor fewer respelled roots, fewer chords skipped between matching roots, shorter progressions, then earlier matches. Ties retain library order.
 
 从和弦轨保存进行会记录指定低音及转位；右键“检索和弦进行”按所选和弦时间顺序只提取根音，各和弦以本次所选主音解释，Ctrl 不连续选择也适用。低音与转位参与保存和应用，但不参与根音匹配。单个 I/3 与 I、i7 都按 I 检索，I/3–IVmaj7/6 则按 I–IV 检索，并允许候选进行中夹有其它和弦。
 
@@ -41,9 +61,9 @@ Capturing chord blocks stores their specified bass and inversions. Find chord pr
 - 页面检索路径中的 b4 表示借用小调的 iv，不是 bIV；本表按谱例实际性质写作 iv。
 - Inversions use explicit bass degrees: I/3, I/5, V/7 and vi7/5. I6 input continues to mean an added-sixth chord. An applied chord can end in an original-key bass degree: V/vi/#5 is E/G# in C major. The source path b4 denotes borrowed iv, not a lowered IV root.
 
-应用时保留预设罗马数字所写性质，以所选主音预览字母名称；所有目标区域均按这个主音生成，不随谱面调号改变。预设下拉列表和较长的预览都可纵向滚动，确认和取消按钮始终可见。运行时使用 PyChord 校验及移调，所有 21 组均受支持。原有其它 5 组继续保留，默认共 26 组；用户可在“管理和弦进行”中修改自己的目录。
+应用时保留预设罗马数字所写性质，以所选主音预览字母名称；所有目标区域均按这个主音生成，不随谱面调号改变。预设下拉列表和较长的预览都可纵向滚动，确认和取消按钮始终可见。默认目录提供 21 组 Hooktheory 进行、9 组 Super Simple Chords 情绪进行和 5 组伶风进行。用户可在“管理和弦进行”中修改自己的目录。
 
-Application previews letters and generates all destination regions using one selected tonic, preserving the qualities written in the recipe. Scroll the preset list or a long preview vertically while keeping the confirmation and cancellation buttons in view. PyChord validates/transposes all 21 supported recipes. Five other existing recipes remain, making 26 defaults. Users manage their own library in Manage chord progressions.
+Application previews letters and generates all destination regions using one selected tonic, preserving the qualities written in the recipe. Scroll the preset list or a long preview vertically while keeping the confirmation and cancellation buttons in view. The default catalog contains 21 Hooktheory recipes, nine Super Simple Chords moods and five Lingfeng recipes. Users manage their own library in Manage chord progressions.
 
 ## 局部主音（0.44） / Local tonic
 

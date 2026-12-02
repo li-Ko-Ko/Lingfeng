@@ -8,6 +8,7 @@ from PySide6.QtCore import QEvent
 from PySide6.QtTest import QTest
 from lingfeng.music.progressions import tokens, resolve, root_identity, matches_roots, make_preset, presets, load_library, preset_label, DEFAULT_PRESETS, apply; from lingfeng.ui.progression_dialogs import ProgressionEntryDialog, ProgressionManagerDialog, ProgressionDialog
 from lingfeng.music.progression_catalog import HOOKTHEORY_RECIPES, CATALOG_VERSION
+from lingfeng.music.progressions import root_match_rank
 from lingfeng.music.model import Project, Chord, Context, PPQ
 from lingfeng.ui.main_window import MainWindow
 from lingfeng.platform.i18n import set_language
@@ -18,10 +19,32 @@ class SearchTests(unittest.TestCase):
         for seq in ('I V IV ii iii','i7 IVmaj7 V III7','I IV ii III/3'):
             self.assertTrue(matches_roots(seq,'I-IV-III'))
         for seq in ('I III IV','IV I III','I V III'):self.assertFalse(matches_roots(seq,'I-IV-III'))
-    def test_accidentals_are_spelled_not_enharmonic(self):
+    def test_enharmonic_roots_can_be_limited_to_the_written_degree(self):
         self.assertFalse(matches_roots('I IV #III','I-IV-III'));self.assertFalse(matches_roots('I IV bIII','I-IV-III'))
-        self.assertTrue(matches_roots('I IV biii7','I-IV-bIII'));self.assertFalse(matches_roots('I IV #II','I-IV-bIII'))
+        self.assertTrue(matches_roots('I IV biii7','I-IV-bIII'))
+        self.assertTrue(matches_roots('I IV #II','I-IV-bIII'))
+        self.assertFalse(matches_roots('I IV #II','I-IV-bIII',enharmonic=False))
         self.assertTrue(matches_roots('I IV ♭iii','i-IV-bIII'))
+        for left,right in [('#VI','bVII'),('bI','VII'),('♯VII','I'),('viidim/vi/#5','bVI')]:
+            with self.subTest(left=left,right=right):
+                self.assertTrue(matches_roots(left,right))
+                self.assertTrue(matches_roots(right,left))
+                self.assertFalse(matches_roots(left,right,enharmonic=False))
+
+    def test_best_spelling_and_shortest_span_over_all_occurrences(self):
+        wanted=[root_identity(t) for t in ('#VI','IV')]
+        self.assertEqual(root_match_rank('bVII IV #VI I IV',wanted),(0,1,5,2))
+        self.assertEqual(root_match_rank('#VI I #VI IV',wanted),(0,0,4,2))
+        self.assertEqual(root_match_rank('bVII IV bVII IV',wanted),(1,0,4,0))
+        self.assertIsNone(root_match_rank('bVII IV',wanted,enharmonic=False))
+
+    def test_applied_roots_with_double_accidentals_are_exact_only(self):
+        for applied,other,alter in [('#I/#I','II',2),('bI/bI','#VI',-2)]:
+            with self.subTest(applied=applied):
+                self.assertEqual(root_identity(applied),(0,alter))
+                self.assertTrue(matches_roots(applied,applied+'/5'))
+                self.assertFalse(matches_roots(applied,other))
+                self.assertFalse(matches_roots(other,applied))
     def test_repeated_roots_consume_distinct_chords(self):
         self.assertFalse(matches_roots('I IV','I I'));self.assertTrue(matches_roots('I IV I','I I'))
         self.assertTrue(matches_roots('I IV',''));self.assertTrue(matches_roots('I IV','IV'))
@@ -36,7 +59,7 @@ class SearchTests(unittest.TestCase):
 
 class LibraryTests(unittest.TestCase):
     def test_all_21_source_recipes_and_original_extras_exist(self):
-        self.assertEqual(len(HOOKTHEORY_RECIPES),21);self.assertEqual(len(DEFAULT_PRESETS),26)
+        self.assertEqual(len(HOOKTHEORY_RECIPES),21);self.assertEqual(len(DEFAULT_PRESETS),35)
         self.assertEqual([len(tokens(s)) for _,s,_ in HOOKTHEORY_RECIPES],[4,5,4,4,4,4,5,4,4,4,3,3,4,3,3,3,3,3,4,3,5])
         self.assertEqual(len({x[2] for x in HOOKTHEORY_RECIPES}),21)
         for title,sequence,_ in HOOKTHEORY_RECIPES:
@@ -100,11 +123,37 @@ class DialogTests(unittest.TestCase):
         d.store_entry(make_preset('IV iv I','changed'),index);self.assertIn(make_preset('IV iv I','changed'),d.value())
         d.search.setText('changed');d.remove_entry();self.assertEqual(d.table.rowCount(),0)
         d.search.clear();self.assertFalse(d.remove_button.isEnabled());d.reject();self.assertEqual(values,before)
-    def test_user_tags_survive_normalization_and_filter_the_existing_root_search(self):
-        entry=make_preset('I V vi IV','Chorus',['Pop','Verse','Pop'])
-        values=presets([entry,make_preset('I V IV','Bridge')])
+    def test_enharmonic_search_ranks_results_without_reordering_library_or_edit_target(self):
+        values=[make_preset(seq,name) for seq,name in [
+            ('bVII IV','one substitution'),('bVII #III','two substitutions'),
+            ('#VI I IV','gap'),('I #VI IV','late'),('#vi IV I','early'),
+            ('#VI IV','B'),('#VI IV','A')]]
         d=self.keep(ProgressionManagerDialog(values))
-        d.tags.actions_by_tag['pop'].trigger();d.search.setText('I-IV')
+        library=d.value()
+        def names():
+            return [d.table.item(row,0).text() for row in range(d.table.rowCount())]
+        d.search.setText('#VI IV')
+        exact=['A','B','early','late','gap']
+        self.assertEqual(names(),exact+['one substitution','two substitutions'])
+        self.assertEqual(d.value(),library)
+        d.enharmonic.setChecked(False)
+        self.assertEqual(names(),exact)
+        d.enharmonic.setChecked(True)
+        d.search.setText('bVII IV')
+        self.assertEqual(names()[:2],['one substitution','A'])
+        d.table.selectRow(1)
+        d.remove_entry()
+        self.assertNotIn('A',names())
+        self.assertIn('one substitution',names())
+        d.search_mode.setCurrentIndex(1)
+        self.assertFalse(d.enharmonic.isEnabled())
+        d.search.clear()
+        self.assertEqual(names(),[entry['name'] for entry in d.value()])
+    def test_user_tags_survive_meter_filtered_root_search(self):
+        entry=make_preset('I V vi IV','Chorus',['Pop','Verse','Pop'],meters=[(3,4)])
+        values=presets([entry,make_preset('I V IV','Bridge',meters=[(4,4)])])
+        d=self.keep(ProgressionManagerDialog(values))
+        d.filters.meter.setCurrentIndex(d.filters.meter.findData('3/4'));d.search.setText('I-IV')
         self.assertEqual(d.table.rowCount(),1)
         self.assertEqual(d.table.item(0,0).text(),'Chorus')
         self.assertEqual(d.value()[d.current_index()]['tags'],['Pop','Verse'])

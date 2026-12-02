@@ -38,6 +38,17 @@ class PatternPreviewTests(unittest.TestCase):
         def performed(notes):return [(n.start,n.pitch,n.velocity,n.duration) for n in notes]
         self.assertEqual(performed(preview.drum_hits()),performed(graph.notes));self.assertEqual(blocks[0].duration,graph.length)
 
+    def test_both_libraries_mark_the_current_bar_groups(self):
+        p=self.w.project
+        p.set_markers([0],numerator=7,denominator=8,beat_groups=(3,2,2),allow_trim=True)
+        self.w.refresh()
+        drums=DrumPatternManager(self.w);self.addCleanup(drums.reject)
+        drums.refresh('rock')
+        chords=ChordLibraryDialog(self.w,'rhythms');self.addCleanup(chords.reject)
+        chords.refresh(selected_id='native:group_chords')
+        for graph in (drums.note_preview,chords.note_preview):
+            self.assertEqual(list(graph.beat_marks(0,3359)),[(0,0,0),(1440,0,1),(2400,0,2)])
+
     def test_accompaniment_preview_plays_performed_draft_and_handles_invalid_edits(self):
         before=self.w.project.to_dict()
         dlg=ChordLibraryDialog(self.w,'rhythms');self.addCleanup(dlg.reject)

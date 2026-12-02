@@ -23,6 +23,46 @@ def quality_formula(code):
     return degree_formula(code)
 
 
+class ChordScanDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from lingfeng.music.model import pitch_name
+        from lingfeng.platform.chord_preferences import chord_scan_ranges
+        self.setWindowTitle(tr('和弦识别音域'))
+        form = QFormLayout(self)
+        self.fields = []
+        for label, current in zip(('低音下限', '低音上限', '和弦下限', '和弦上限'), chord_scan_ranges()):
+            field = QComboBox()
+            for pitch in range(21, 109):
+                field.addItem(pitch_name(pitch), pitch)
+            field.setCurrentIndex(field.findData(current))
+            form.addRow(tr(label), field)
+            self.fields.append(field)
+        self.notice = QLabel()
+        form.addRow(self.notice)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        form.addRow(self.buttons)
+        for field in self.fields:
+            field.currentIndexChanged.connect(self.validate_ranges)
+        self.validate_ranges()
+
+    def value(self):
+        return tuple(field.currentData() for field in self.fields)
+
+    def validate_ranges(self):
+        from lingfeng.platform.chord_preferences import valid_scan_ranges
+        valid = valid_scan_ranges(self.value())
+        self.notice.setText(tr('音域包含两端的音。') if valid else tr('低音与和弦的识别音域必须有效且互不重叠。'))
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid)
+        return valid
+
+    def accept(self):
+        if self.validate_ranges():
+            super().accept()
+
+
 class ChordDegreeShortcutsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -67,7 +107,8 @@ class ChordQualityReference(QWidget):
         self.search.setClearButtonEnabled(True)
         controls.addWidget(self.search, 1)
         box.addLayout(controls)
-        self.preview = QTableWidget(len(QUALITIES), 3)
+        self.codes = [q for q in QUALITIES if q in labels]
+        self.preview = QTableWidget(len(self.codes), 3)
         self.preview.setHorizontalHeaderLabels([tr('和弦名称'), tr('和弦性质'), tr('数字关系（根音 = 1）')])
         self.preview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.preview.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -88,7 +129,7 @@ class ChordQualityReference(QWidget):
         root = SHARP[self.preview_root.currentData()]
         custom = custom_aliases()
         self.alias_search = []
-        for row, code in enumerate(QUALITIES):
+        for row, code in enumerate(self.codes):
             names = aliases_for(code) + aliases_for(code, custom=custom)
             self.alias_search.append(' '.join(root + name for name in names).casefold())
             values = (root + written_quality(code), self.labels[code], quality_formula(code))
@@ -136,8 +177,8 @@ class ChordQualityPickerDialog(QDialog):
         self.preview.itemSelectionChanged.connect(self.update_selection)
         self.search.textChanged.connect(self.update_selection)
         self.preview.itemDoubleClicked.connect(self.accept)
-        if quality in QUALITIES:
-            row = list(QUALITIES).index(quality)
+        if quality in reference.codes:
+            row = reference.codes.index(quality)
             self.preview.selectRow(row)
             self.preview.scrollToItem(self.preview.item(row, 0))
         self.update_selection()
@@ -178,7 +219,7 @@ class ChordSettingsDialog(QDialog):
         box.addWidget(self.tabs, 1)
         quick = QWidget()
         quick_box = QVBoxLayout(quick)
-        note = QLabel(tr('勾选要用于编辑和弦与右键菜单的性质。这里使用 PyChord 名称，每项都可无损转换为 YuE2 ABC 和弦。可拖动或使用上移、下移调整顺序。'))
+        note = QLabel(tr('勾选要用于快捷编辑的和弦性质，拖动选项可调整显示顺序。'))
         note.setWordWrap(True)
         quick_box.addWidget(note)
         self.list = QListWidget()
@@ -215,7 +256,7 @@ class ChordSettingsDialog(QDialog):
         self.list.clear()
         order = selected + [code for code in self.quality_labels if code not in selected]
         for code in order:
-            if yue2_lossless_quality(code) is None:
+            if code not in self.quality_labels:
                 continue
             formula = quality_formula(code)
             item = QListWidgetItem(self.quality_labels[code] + '    ' + formula)

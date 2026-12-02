@@ -95,8 +95,13 @@ def catalog_chord(key,name,tags,root,quality,bass=None,url=''):
 LIBRARY_MODES=MODES
 
 
-@lru_cache(maxsize=12)
 def built_in_chords(tonic):
+    from lingfeng.platform.chord_preferences import active_quality_codes
+    return _library_chords(tonic, active_quality_codes())
+
+
+@lru_cache(maxsize=12)
+def _library_chords(tonic, active):
     """Stack thirds on each scale degree and transpose the result to the requested tonic."""
     rows=[]
     for mode,scale in LIBRARY_MODES.items():
@@ -122,6 +127,7 @@ def built_in_chords(tonic):
                                   ('Ionian','副属和弦','色彩和弦'),root,quality,
                                   url='https://api.hooktheory.com/support/musicreference?concept=music-concepts-secondary-chord'))
     for quality in QUALITIES:
+        if quality not in active:continue
         tags=['和弦性质']
         if quality in ('5','sus2','sus4'):tags.append('摇滚常用')
         if quality in ('m7','7','maj7','m7b5','9','13'):tags.append('爵士常用')
@@ -131,7 +137,11 @@ def built_in_chords(tonic):
 
 
 def built_in_rhythms():
-    return tuple(RhythmPreset('native:'+key,name,('内置节奏型',),pattern=key) for key,name in PATTERNS.items())
+    from lingfeng.music.texture_catalog import TEXTURES
+    return tuple(RhythmPreset('native:'+key, texture.name,
+                              ('内置节奏型', texture.style, texture.source.publisher),
+                              pattern=key, source_url=texture.source.url)
+                 for key, texture in TEXTURES.items())
 
 
 def capture_chord(chord,name,tags=()):
@@ -200,6 +210,7 @@ def apply_preset(project,chord_id,preset):
     if isinstance(preset,ChordPreset):
         old=capture_rhythm(chord,'') if chord.render_notes() else None
         chord.root=48+preset.root
+        chord.root_accidental=None
         chord.quality=preset.quality
         chord.bass=preset.bass
         chord.octave=0
@@ -213,12 +224,12 @@ def apply_preset(project,chord_id,preset):
         pitches=sorted({n.pitch for n in chord.render_notes()})
         if preset.pattern:
             from lingfeng.music.rhythm import Rhythm,bar_grid,clipped_bar_events,supports
-            if not supports(preset.pattern,project,chord.start):raise ValueError('该节奏型不支持目标小节的拍号。')
+            if not supports(preset.pattern,project,chord.start,chord.end):raise ValueError('该节奏型不支持目标小节的拍号。')
             events=clipped_bar_events(Rhythm(preset.pattern,tuple(pitches),chord.gate),chord.duration,
                                       bar_grid(chord.start,chord.end,project))
             chord.notes=[Note(t,d,p,chord.velocity_for_pitch(p,pitches)) for t,d,p in events]
-            chord.pattern=preset.pattern
-            chord.bar_aligned=True
+            chord.pattern='block'
+            chord.bar_aligned=False
             chord.custom_rhythm=False
         elif preset.events:
             chord.notes=render_rhythm(preset,pitches,chord.duration)

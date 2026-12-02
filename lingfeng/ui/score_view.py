@@ -96,10 +96,14 @@ class ScoreCanvas(QWidget):
                 # the old polyphonic snapshot cannot be used for that style.
                 self.rebuild(project)
                 return
-        metadata={key:copy.deepcopy(getattr(project,key)) for key in ('title','author','melody_names')
+        metadata={key:copy.deepcopy(getattr(project,key)) for key in ('title','author','melody_names','bpm','tempo_unit','printed_tempo')
                   if getattr(self.project,key)!=getattr(project,key)}
         keys=['style','per_line','circles','color','lyrics','row_gap','system_gap','font_size','show_scale_lines','show_melody','show_instrument','show_chords','show_drums','show_melody_lyrics','show_instrument_lyrics']
         same_bars=self.project.starts==project.starts
+        keys.append('beat_lines')
+        groups = {i: new.beat_groups for i,(old,new) in enumerate(zip(self.project.measures,project.measures))
+                  if same_bars and (old.numerator,old.denominator)==(new.numerator,new.denominator)
+                  and old.beat_groups!=new.beat_groups}
         if same_bars:keys+=['forced_rows','forced_row_fonts','symbols','compressions',*(key for pair in LYRIC_TRACK_KEYS for key in pair)]
         changes={k:copy.deepcopy(project.notation.get(k)) for k in keys if self.project.notation.get(k)!=project.notation.get(k)}
         breaks=[m.break_after for m in project.measures] if same_bars else [m.break_after for m in self.project.measures]
@@ -110,7 +114,8 @@ class ScoreCanvas(QWidget):
         names={}
         if spellings:
             def symbol(chord):
-                return chord.root,chord.quality,chord.bass,chord.recognized,chord.instrument_symbol_preference
+                return (chord.root,chord.quality,chord.bass,chord.recognized,
+                        chord.instrument_symbol_preference,chord.root_accidental,chord.bass_unknown)
             source_chords={chord.id:chord for chord in project.chords}
             for chord in self.project.chords:
                 updated=source_chords.get(chord.id)
@@ -120,20 +125,23 @@ class ScoreCanvas(QWidget):
                     names[chord.id]=symbol(updated)
         lyrics={n.id:n.lyric for n in source_notes} if same_bars else {}
         lyric_changes=any(n.id in lyrics and n.lyric!=lyrics[n.id] for n in snapshot_notes)
-        if not metadata and not changes and not spelling and not names and not lyric_changes and breaks==[m.break_after for m in self.project.measures]:return
+        if not metadata and not changes and not groups and not spelling and not names and not lyric_changes and breaks==[m.break_after for m in self.project.measures]:return
         snapshot=copy.deepcopy(self.project)
         for key,value in metadata.items():setattr(snapshot,key,value)
         for k,v in changes.items():
             if v is None:snapshot.notation.pop(k,None)
             else:snapshot.notation[k]=v
         for m,value in zip(snapshot.measures,breaks):m.break_after=value
+        for i,group in groups.items():snapshot.measures[i].beat_groups=group
         for n in snapshot.notes+snapshot.instrument_notes+snapshot.chords:
             if n.id in flats:n.flat=flats[n.id]
         if names:
             renamed=[c for c in snapshot.chords if c.id in names]
             for chord in renamed:
-                chord.materialize()
-                chord.root,chord.quality,chord.bass,chord.recognized,chord.instrument_symbol_preference=names[chord.id]
+                name=names[chord.id]
+                if (chord.root,chord.quality,chord.bass)!=name[:3]:chord.materialize()
+                (chord.root,chord.quality,chord.bass,chord.recognized,
+                 chord.instrument_symbol_preference,chord.root_accidental,chord.bass_unknown)=name
             snapshot.rescan_instrument_recognition(renamed)
         for n in snapshot.notes+snapshot.instrument_notes:
             if n.id in lyrics:n.lyric=lyrics[n.id]

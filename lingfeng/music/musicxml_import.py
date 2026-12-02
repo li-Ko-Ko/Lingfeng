@@ -14,7 +14,8 @@ from lingfeng.engraving.lyrics import LYRIC_TRACK_KEYS
 from lingfeng.music.abc_sections import imported_section, normalize_section_mappings, section_lookup
 from lingfeng.music.model import Chord, Context, MELODY_NAMES, MODES, Measure, Note, PPQ, Project, QUALITIES, uid
 from lingfeng.music.note_operations import overwrite_note
-from lingfeng.music.quality_catalog import QUALITY_RELATIONS
+from lingfeng.music.quality_catalog import QUALITY_RELATIONS, custom_code, restore_quality
+from lingfeng.music.tempo import QUARTER, XML_BEATS, dotted_length, playback_tempo
 from lingfeng.platform.i18n import tr
 
 
@@ -23,8 +24,6 @@ _STEPS = dict(zip('CDEFGAB', (0, 2, 4, 5, 7, 9, 11)))
 _KEYS = {'major': ('Ionian', 0), 'ionian': ('Ionian', 0), 'dorian': ('Dorian', 2),
          'phrygian': ('Phrygian', 4), 'lydian': ('Lydian', 5), 'mixolydian': ('Mixolydian', 7),
          'minor': ('Aeolian', 9), 'aeolian': ('Aeolian', 9), 'locrian': ('Locrian', 11)}
-_BEAT_UNITS = {'whole': 4, 'half': 2, 'quarter': 1, 'eighth': Fraction(1, 2),
-               '16th': Fraction(1, 4), '32nd': Fraction(1, 8), '64th': Fraction(1, 16)}
 _KINDS = {
     'major': '', 'minor': 'm', 'augmented': 'aug', 'diminished': 'dim', 'dominant': '7',
     'major-seventh': 'maj7', 'minor-seventh': 'm7', 'diminished-seventh': 'dim7',
@@ -74,6 +73,7 @@ class MusicXmlPart:
     sections: dict = field(default_factory=dict)
     annotations: set = field(default_factory=set)
     tempos: dict = field(default_factory=dict)
+    tempo_marks: dict = field(default_factory=dict)
     lengths: list = field(default_factory=list)
     implicit: set = field(default_factory=set)
     breaks: set = field(default_factory=set)
@@ -84,8 +84,11 @@ class MusicXmlData:
     title: str
     author: str
     parts: dict[str, MusicXmlPart]
-    bpm: int
+    bpm: float
     native_keys: dict = field(default_factory=dict)
+    tempo_unit: str = QUARTER
+    printed_tempo: float | None = None
+    has_tempo: bool = False
 
     def default_mapping(self):
         roles = {'melody': None, 'instrument': None, 'chords': None}
@@ -185,12 +188,16 @@ def _meter(time):
     lengths = []
     for beat, unit in zip(beats, units):
         denominator = _integer(unit.text)
-        numerator = sum(_integer(piece) for piece in (beat.text or '').split('+'))
-        if numerator <= 0 or denominator <= 0:
+        groups = [_integer(piece) for piece in (beat.text or '').split('+')]
+        if min(groups) <= 0 or denominator <= 0:
             raise ValueError(tr('MusicXML 拍号无效。'))
-        lengths.append((numerator, denominator))
+        lengths.extend((n, denominator) for n in groups)
     denominator = max(2, max(d for _, d in lengths))
-    return _represent_meter(sum(Fraction(n, d) * 4 for n, d in lengths), denominator)
+    meter = _represent_meter(sum(Fraction(n, d) * 4 for n, d in lengths), denominator)
+    groups = tuple(Fraction(n * meter[1], d) for n, d in lengths)
+    if len(groups) > 1 and all(g.denominator == 1 for g in groups):
+        return (*meter, tuple(map(int, groups)))
+    return meter
 
 
 def _represent_meter(quarters, preferred):
@@ -213,6 +220,25 @@ def _chord_degree(quality, element):
         quality.add(('#' * change if change > 0 else 'b' * -change) + str(value))
 
 
+def _written_quality(name, additions):
+    """Read the complete ordered degree list of a named 'other' harmony."""
+    if not name or not additions:
+        return None
+    degrees = []
+    for item in additions:
+        if item.findtext('degree-type') != 'add':
+            return None
+        number = _integer(item.findtext('degree-value'))
+        change = _integer(item.findtext('degree-alter')) - int(number == 7)
+        if abs(change) > 2:
+            return None
+        degrees.append(('b' * -change if change < 0 else '#' * change) + str(number))
+    try:
+        return custom_code(name,degrees)
+    except ValueError:
+        return None
+
+
 def _harmony_symbol(element):
     kind = element.find('kind')
     if kind is None or element.get('type') == 'alternate':
@@ -228,6 +254,8 @@ def _harmony_symbol(element):
     base = _KINDS.get(code)
     if explicit in QUALITIES:
         quality = explicit
+    elif code == 'other' and (custom := _written_quality(explicit,element.findall('degree'))) is not None:
+        quality = custom
     elif element.findall('degree') and (base in QUALITIES or code == 'other'):
         tones = set(QUALITY_RELATIONS[base]) if base in QUALITIES else {'1'}
         for item in element.findall('degree'):
@@ -372,12 +400,14 @@ def _part(element, name, role):
                         if kind:
                             part.annotations.add((bar, offset, kind))
                     metronome = direction.find('metronome')
-                    if metronome is not None and (bar, offset) not in part.tempos:
+                    if metronome is not None:
                         rate = _number(metronome.findtext('per-minute'))
-                        unit = _BEAT_UNITS.get(metronome.findtext('beat-unit'))
+                        unit = XML_BEATS.get(metronome.findtext('beat-unit'))
                         if rate is not None and rate > 0 and unit is not None:
-                            dots = len(metronome.findall('beat-unit-dot'))
-                            part.tempos[(bar, max(Fraction(0), offset))] = rate*unit*(2-Fraction(1, 2**min(dots, 8)))
+                            length = dotted_length(unit, min(8, len(metronome.findall('beat-unit-dot'))))
+                            position = bar, max(Fraction(0), offset)
+                            part.tempo_marks[position] = (length, rate)
+                            part.tempos.setdefault(position, rate * 4 * length)
             elif item.tag == 'barline':
                 kind = _BAR_STYLES.get(item.findtext('bar-style'))
                 if kind:
@@ -455,14 +485,22 @@ def read_musicxml(path):
             raise ValueError(tr('MusicXML 音符数量过多。'))
     if not any(part.notes or part.symbols for part in parts.values()):
         raise ValueError(tr('MusicXML 没有可导入的音符或和弦。'))
-    tempos = {}
+    tempos, marks = {}, {}
     for part in reversed(tuple(parts.values())):
         tempos.update(part.tempos)
-    bpm = max(20, min(300, round(tempos[min(tempos)]))) if tempos else 120
+        marks.update(part.tempo_marks)
+    first = min(tempos, default=None)
+    bpm = playback_tempo(tempos[first]) if tempos else 120
+    unit, printed = QUARTER, None
+    if first in marks:
+        length, rate = marks[first]
+        unit = str(length)
+        if float(rate * 4 * length) != bpm:
+            printed = float(rate)
     title = root.findtext('movement-title') or root.findtext('./work/work-title') or path.stem
     author = next((item.text for item in root.findall('./identification/creator')
                    if item.get('type') == 'composer' and item.text), '')
-    return MusicXmlData(title, author, parts, bpm, _native_keys(root))
+    return MusicXmlData(title, author, parts, bpm, _native_keys(root), unit, printed, bool(tempos))
 
 
 def _position(starts, bar, offset):
@@ -498,10 +536,13 @@ def _timing(data, selected):
         meter = meters.get((bar, 0), meter)
         if midbar_meters[bar] - {meter}:
             raise ValueError(tr('MusicXML 的拍号变化必须在小节开头。'))
-        n, d = meter
+        n, d = meter[:2]
         nominal = Fraction(4*n, d)
         length = lengths[bar]
-        if length and (bar in implicit and length != nominal or length > nominal):
+        partial_ticks = None
+        if len(meter) == 3 and bar in implicit and 0 < length < nominal:
+            partial_ticks = max(1, round(length * PPQ))
+        elif length and (bar in implicit and length != nominal or length > nominal):
             try:
                 n, d = _represent_meter(length, d)
             except ValueError:
@@ -511,7 +552,9 @@ def _timing(data, selected):
                 # the editor's smallest unit. Keep its written events in place.
                 n, d = _represent_meter(Fraction(ceil(length*4), 4), d)
                 padded = True
-        measure = Measure(n, d, imported_section(sections.get(bar, ''), lookup), bar in breaks)
+        measure = Measure(n, d, imported_section(sections.get(bar, ''), lookup), bar in breaks,
+                          actual_ticks=partial_ticks,
+                          beat_groups=meter[2] if len(meter) == 3 and meter[:2] == (n, d) else ())
         measures.append(measure)
         starts.append(starts[-1] + measure.ticks)
 
@@ -622,7 +665,8 @@ def _import_harmony(project, performed, symbols, starts):
             if symbol.root is None:
                 chord = Chord(a, b-a, notes=[], recognized=False)
             else:
-                chord = Chord(a, b-a, symbol.root, symbol.quality, symbol.bass, flat=symbol.flat)
+                quality = restore_quality(symbol.quality, from_project=True)
+                chord = Chord(a, b-a, symbol.root, quality, symbol.bass, flat=symbol.flat)
                 declarations.append((chord, symbol))
             project.chords.append(chord)
     if performed is None:
@@ -672,7 +716,8 @@ def project_from_musicxml(data, mapping):
     performed = _place_notes(harmony, starts)[0] if harmony is not None else None
     names = [part.name[:48] if part and part.name != part.id else default
              for part, default in zip((vocal, instrument), MELODY_NAMES)]
-    project = Project(title=data.title, author=data.author, bpm=data.bpm, melody_names=names,
+    project = Project(title=data.title, author=data.author, bpm=data.bpm, tempo_unit=data.tempo_unit,
+                      printed_tempo=data.printed_tempo, melody_names=names,
                       measures=measures, contexts=contexts, notes=notes, instrument_notes=instrument_notes)
     for key, events in zip((track[0] for track in LYRIC_TRACK_KEYS), (vocal_lyrics, instrument_lyrics)):
         if events:

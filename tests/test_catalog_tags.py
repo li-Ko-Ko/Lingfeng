@@ -53,50 +53,22 @@ class CatalogTagTests(unittest.TestCase):
         self.assertEqual(index.list.count(),3)
         index.close()
 
-    def test_large_progression_filter_opens_nested_menus_and_keeps_checked_tags(self):
-        labels = [f'Set {i:02d}' for i in range(20)]
-        name, recipe, _ = HOOKTHEORY_RECIPES[0]
-        manager = ProgressionManagerDialog([make_preset(recipe,name,labels),
-                                            make_preset('I IV','Second',labels[:1])])
-        manager.show()
-        button = manager.tags
-        top = button.menu()
-        top.popup(button.mapToGlobal(QPoint(0,button.height())))
-        APP.processEvents()
-        category = next(a.menu() for a in top.actions() if a.text()==tr('自定义标签'))
-        top.setActiveAction(category.menuAction())
-        QTest.keyClick(top,Qt.Key.Key_Right)
-        self.assertTrue(category.isVisible())
-        first = category.actions()[0].menu()
-        category.setActiveAction(first.menuAction())
-        QTest.keyClick(category,Qt.Key.Key_Right)
-        self.assertTrue(first.isVisible())
-        action = button.actions_by_tag['set 00']
-        QTest.mouseClick(first,Qt.MouseButton.LeftButton,pos=first.actionGeometry(action).center())
-        self.assertTrue(first.isVisible())
-        self.assertEqual(manager.table.rowCount(),2)
-        QTest.keyClick(first,Qt.Key.Key_Down)
-        QTest.keyClick(first,Qt.Key.Key_Return)
-        self.assertTrue(first.isVisible())
-        self.assertTrue(all(button.actions_by_tag[t].isChecked() for t in ('set 00','set 01')))
+    def test_mood_upgrade_preserves_deletions_and_filters_by_meter_and_source(self):
+        kept=make_preset('I IV','My waltz',meters=[(3,4)])
+        library=load_library([kept],1)
+        self.assertEqual(len(library),10)
+        self.assertEqual(load_library(library,CATALOG_VERSION),library)
+        manager=ProgressionManagerDialog(library)
+        filters=manager.filters
+        filters.source.setCurrentIndex(filters.source.findData('Super Simple Chords'))
+        self.assertEqual(manager.table.rowCount(),9)
+        filters.meter.setCurrentIndex(filters.meter.findData('6/8'))
+        self.assertEqual(manager.table.rowCount(),9)
+        filters.source.setCurrentIndex(filters.source.findData('用户自定义'))
+        self.assertEqual(manager.table.rowCount(),0)
+        filters.meter.setCurrentIndex(filters.meter.findData('3/4'))
         self.assertEqual(manager.table.rowCount(),1)
-        QTest.keyClick(first,Qt.Key.Key_Left)
-        self.assertTrue(category.isVisible())
-        self.assertFalse(first.isVisible())
-        QTest.keyClick(category,Qt.Key.Key_Down)
-        QTest.keyClick(category,Qt.Key.Key_Right)
-        last = category.actions()[-1].menu()
-        self.assertTrue(last.isVisible())
-        last.setActiveAction(button.actions_by_tag['set 19'])
-        QTest.keyClick(last,Qt.Key.Key_Space)
-        self.assertTrue(last.isVisible())
-        self.assertTrue(category.title().endswith('(3)'))
-        top.close()
-        manager.refresh_tags()
-        self.assertEqual(button.chosen,{'set 00','set 01','set 19'})
-        self.assertTrue(button.actions_by_tag['set 19'].isChecked())
-        button.clear_action.trigger()
-        self.assertEqual(manager.table.rowCount(),2)
+        self.assertEqual(manager.table.item(0,0).text(),'My waltz')
         manager.close()
 
     def test_builtin_tags_in_three_managers_save_without_copies_and_can_be_removed(self):
@@ -107,7 +79,7 @@ class CatalogTagTests(unittest.TestCase):
             try:
                 for kind, key, factory in [('chords','mode:Ionian:0:3',tr('自然大调')),
                                            ('rhythms','native:block',tr('内置节奏型')),
-                                           ('drums','rock',tr('内置鼓型'))]:
+                                           ('drums','ssd_money_beat','Super Simple Drum')]:
                     with self.subTest(kind=kind):
                         if kind=='drums':
                             set_catalog_tags(w.project,kind,key,[f'Drum set {n}' for n in range(15)])
@@ -120,27 +92,30 @@ class CatalogTagTests(unittest.TestCase):
                             dialog.refresh(selected_id=key)
                             field = dialog.tag_edit
                         self.assertTrue(dialog.tag_button.isVisible())
-                        first_menu=dialog.index.tags.menu()
+                        first_menu=dialog.index.tags.menu() if kind!='drums' else None
                         if kind=='chords':
                             titles={a.menu().title() for a in first_menu.actions() if a.menu()}
                             self.assertTrue({tr('调式'),tr('风格'),tr('音乐特征')}<=titles)
                         elif kind=='rhythms':
                             self.assertFalse(any(a.menu() for a in first_menu.actions()))
-                        elif kind=='drums':
-                            titles={a.menu().title() for a in first_menu.actions() if a.menu()}
-                            self.assertTrue({tr('拍号'),tr('风格与分类'),tr('循环长度')}<=titles)
                         field.setText('演出，Live; live')
                         dialog.tag_button.click()
                         self.assertEqual(w.project.catalog_tags[kind][key],['演出','Live'])
-                        dialog.index.tags.actions_by_tag[factory.casefold()].trigger()
-                        dialog.index.tags.actions_by_tag['live'].trigger()
-                        self.assertEqual(dialog.index.list.count(),1)
+                        if kind=='drums':
+                            control=dialog.index.filters.source
+                            control.setCurrentIndex(control.findData(factory))
+                            self.assertEqual(dialog.index.list.count(),13)
+                        else:
+                            dialog.index.tags.actions_by_tag[factory.casefold()].trigger()
+                            dialog.index.tags.actions_by_tag['live'].trigger()
+                            self.assertEqual(dialog.index.list.count(),1)
                         self.assertEqual(dialog.index.current_id(),key)
                         field.clear()
                         dialog.tag_button.click()
                         self.assertNotIn(kind,w.project.catalog_tags)
-                        self.assertNotIn('live',dialog.index.tags.actions_by_tag)
-                        self.assertIn(factory.casefold(),dialog.index.tags.chosen)
+                        if kind!='drums':
+                            self.assertNotIn('live',dialog.index.tags.actions_by_tag)
+                            self.assertIn(factory.casefold(),dialog.index.tags.chosen)
                         w.undo()
                         self.assertEqual(w.project.catalog_tags[kind][key],['演出','Live'])
                         dialog.close()
@@ -171,7 +146,7 @@ class CatalogTagTests(unittest.TestCase):
     def test_progression_tags_edit_existing_factory_entry_with_combined_search(self):
         name, recipe, _ = HOOKTHEORY_RECIPES[0]
         manager = ProgressionManagerDialog([make_preset(recipe,name),make_preset('I IV','Extra',['Live'])])
-        manager.tags.actions_by_tag['hooktheory'].trigger()
+        manager.filters.source.setCurrentIndex(manager.filters.source.findData('Hooktheory'))
         index = manager.current_index()
         def enter_tags(dialog):
             dialog.tags.setText('Live，副歌')
@@ -179,7 +154,6 @@ class CatalogTagTests(unittest.TestCase):
         with patch.object(ProgressionEntryDialog,'exec',enter_tags):
             manager.edit_button.click()
         self.assertEqual(manager.table.rowCount(),1)
-        manager.tags.actions_by_tag['live'].trigger()
         manager.search.setText(recipe.split()[0])
         self.assertEqual(manager.table.rowCount(),1)
         self.assertEqual(manager.table.item(0,0).text(),name)
@@ -189,5 +163,5 @@ class CatalogTagTests(unittest.TestCase):
         manager.store_entry(make_preset(recipe,name),index)
         restored = load_library(manager.value(),CATALOG_VERSION)
         self.assertNotIn('tags',restored[index])
-        self.assertIn('hooktheory',manager.tags.actions_by_tag)
+        self.assertEqual(manager.filters.source.currentData(),'Hooktheory')
         manager.close()

@@ -63,7 +63,10 @@ class RhythmGuideTests(unittest.TestCase):
         ticks,rows=index_guides(project)
         self.assertEqual(list(zip(ticks,rows)), [
             (PPQ,('beat',('gm40','sidestick'))), (2*PPQ,('beat',('gm42',))), (start,('bar',('gm35',))),
-            (start+PPQ//2,('beat',('snare',))), (start+PPQ//2+3,('subdivision',('sidestick',)))])
+            (start+PPQ//2,('subdivision',('snare',))), (start+PPQ//2+3,('subdivision',('sidestick',)))])
+        project.notation['beat_lines']='units'
+        ticks,rows=index_guides(project)
+        self.assertEqual(rows[ticks.index(start+PPQ//2)],('beat',('snare',)))
 
     def test_switches_survive_restart_and_preserve_project_and_piece_choices(self):
         app=QApplication.instance() or QApplication([])

@@ -1,7 +1,7 @@
 """Context-aware chord spelling, separate from the configurable creation-grid spelling."""
 from dataclasses import dataclass
 from functools import lru_cache
-from lingfeng.music.model import SPELLING_SCALES, MAJOR, SHARP, QUALITIES
+from lingfeng.music.model import SPELLING_SCALES, MAJOR, SHARP, QUALITIES, spelling
 
 LETTERS='CDEFGAB'
 NATURALS=(0,2,4,5,7,9,11)
@@ -41,24 +41,46 @@ def fallback(pc,flat=False):
     text=(FLAT if flat else SHARP)[pc%12]
     return Tone(LETTERS.index(text[0]),text.count('#')-text.count('b'))
 
+def single_accidental_tone(tone):
+    if abs(tone.alteration)<=1:return tone
+    return fallback(NATURALS[tone.letter]+tone.alteration,tone.alteration<0)
+
+def tone_with_accidental(pitch,alteration):
+    """Return the letter that spells this pitch with the requested accidental."""
+    if alteration not in (-1,0,1):return None
+    natural=(pitch-alteration)%12
+    if natural in NATURALS:
+        return Tone(NATURALS.index(natural),alteration)
+    return None
+
 def tone_for(pitch,context,chord=None):
     pcs=tuple((context.tonic+offset)%12 for offset in SPELLING_SCALES[context.mode])
     tones=scale_tones(context.tonic%12,context.mode)
-    if pitch%12 in pcs:return tones[pcs.index(pitch%12)]
     symbol=chord.display_symbol if chord is not None else None
+    label_pitch=symbol is not None and pitch%12 in (symbol.root%12,symbol.bass)
+    written=tone_with_accidental(symbol.root,symbol.root_accidental) if symbol is not None else None
+    if written is not None and pitch%12==symbol.root%12:return written
+    if pitch%12 in pcs:
+        tone=tones[pcs.index(pitch%12)]
+        return single_accidental_tone(tone) if label_pitch else tone
     if symbol is not None:
-        root=tone_for(symbol.root,context) if symbol.root%12 in pcs else fallback(symbol.root,chord.flat)
+        root=written or (tone_for(symbol.root,context) if symbol.root%12 in pcs else fallback(symbol.root,chord.flat))
         interval=(pitch-symbol.root)%12
         for offset,degree in zip(QUALITIES[symbol.quality],QUALITY_DEGREES[symbol.quality]):
             if offset%12==interval:
                 letter=(root.letter+degree-1)%7
-                return Tone(letter,accidental(pitch%12,NATURALS[letter]))
+                tone=Tone(letter,accidental(pitch%12,NATURALS[letter]))
+                return single_accidental_tone(tone) if label_pitch else tone
     return fallback(pitch,chord.flat if chord is not None else False)
 
 def degree_for(pitch,context,chord=None):
     tone=tone_for(pitch,context,chord);tonic=scale_tones(context.tonic%12,context.mode)[0]
     degree=(tone.letter-tonic.letter)%7
-    return degree+1,accidental((pitch-context.tonic)%12,MAJOR[degree])
+    change=accidental((pitch-context.tonic)%12,MAJOR[degree])
+    symbol=chord.display_symbol if chord is not None else None
+    if symbol is not None and pitch%12 in (symbol.root%12,symbol.bass) and abs(change)>1:
+        return spelling(pitch,context.tonic,change<0,context.mode)[:2]
+    return degree+1,change
 
 def degree_label(pitch,context,chord=None,unicode=True):
     degree,change=degree_for(pitch,context,chord)

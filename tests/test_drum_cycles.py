@@ -42,7 +42,7 @@ class DrumCycleTests(unittest.TestCase):
                 expected=[(base+e*EIGHTH,75) for base in (0,2*BAR) for e in eighths
                           if block.start<=base+e*EIGHTH<block.end]
                 self.assertEqual([(h.start,h.pitch) for h in project.drum_hits()],expected)
-                self.assertEqual(recognize_pattern(project,BAR,pattern.hits,bars=2),key)
+                self.assertIsNone(recognize_pattern(project,BAR,pattern.hits,bars=2))
                 self.assertIsNone(recognize_pattern(project,0,pattern.hits,bars=1))
         for signature in [(3,4),(6,8),(7,8),(8,8)]:
             project=song(signature=signature)
@@ -87,17 +87,17 @@ class DrumCycleTests(unittest.TestCase):
 
     def test_midi_roundtrip_keeps_articulation_when_recognized_or_inserted_on_second_bar(self):
         source=song(2)
-        block=source.put_drum_block(DrumBlock(0,2*BAR,'rumba_clave_32'))
+        block=source.put_drum_block(DrumBlock(0,2*BAR,'ssd_disco_beat'))
         hits=[replace(h,velocity=61+i,duration=46+i) for i,h in enumerate(pattern_for_block(source,block).hits)]
         source.put_drum_block(replace(block,hits=hits,bars=2))
         expected=performance(source)
         with TemporaryDirectory() as folder:
-            path=Path(folder)/'clave.mid'
+            path=Path(folder)/'disco.mid'
             export_midi(source,path,'drums')
             data=read_midi(path)
         mapping=data.default_mapping()
         imported=project_from_midi(data,mapping)
-        self.assertEqual([(b.pattern,b.bars) for b in imported.drum_blocks],[('rumba_clave_32',2)])
+        self.assertEqual([(b.pattern,b.bars) for b in imported.drum_blocks],[('ssd_disco_beat',2)])
         self.assertEqual(performance(imported),expected)
         shifted=[(tick+BAR,p,v,d) for tick,p,v,d in expected]
         for overwrite in (True,False):
@@ -105,7 +105,7 @@ class DrumCycleTests(unittest.TestCase):
             if overwrite:apply_midi(destination,data,mapping['drums'],'drums',BAR)
             else:insert_project(destination,1,imported)
             self.assertEqual(performance(destination),shifted)
-            self.assertEqual(destination.drum_blocks[0].pattern,'rumba_clave_32')
+            self.assertEqual(destination.drum_blocks[0].pattern,'ssd_disco_beat')
             destination.validate()
 
     def test_project_insert_retains_custom_reference_and_existing_preset_with_name_collision(self):

@@ -1,10 +1,53 @@
 from lingfeng.platform.i18n import tr
 """Compact shared editing controls for the main and floating piano rolls."""
-from PySide6.QtCore import Signal,Qt,QTimer,QPointF,QRectF
+from PySide6.QtCore import Signal,Qt,QTimer,QPointF,QRectF,QSignalBlocker
 from PySide6.QtWidgets import QWidget,QHBoxLayout,QLabel,QComboBox,QToolButton,QMenu,QSpinBox,QDoubleSpinBox,QAbstractSpinBox,QDialog,QDialogButtonBox,QFormLayout
 from PySide6.QtGui import QActionGroup,QPainter,QPen,QPolygonF
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QCheckBox
 from lingfeng.ui.theme import color, is_dark
+from lingfeng.music.tempo import COMMON_UNITS, MIN_QPM, MAX_QPM, quarter_beats, rate_text
+
+
+class TempoControl(QWidget):
+    """Edit the written note unit and rate shown on each transport."""
+    def __init__(self, owner):
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        self.unit = QComboBox()
+        self.unit.setAccessibleName(tr('速度单位'))
+        self.unit.setToolTip(tr('切换速度单位时保持播放速度。'))
+        for unit in COMMON_UNITS:
+            self.unit.addItem('1/1' if unit == '1' else unit, unit)
+        self.rate = TempoSpin()
+        self.rate.setAccessibleName(tr('每分钟拍数'))
+        self.rate.setToolTip(tr('每分钟拍数'))
+        self.rate.setDecimals(8)
+        self.rate.setKeyboardTracking(False)
+        self.rate.setFixedWidth(83)
+        layout.addWidget(self.unit)
+        layout.addWidget(QLabel('='))
+        layout.addWidget(self.rate)
+        self.sync(owner.project)
+        self.unit.currentIndexChanged.connect(lambda _: owner.set_tempo_unit(self.unit.currentData()))
+        self.rate.valueChanged.connect(owner.set_bpm)
+
+    def sync(self, project):
+        with QSignalBlocker(self.unit), QSignalBlocker(self.rate):
+            index = self.unit.findData(project.tempo_unit)
+            if index < 0:
+                self.unit.addItem(project.tempo_unit, project.tempo_unit)
+                index = self.unit.count() - 1
+            self.unit.setCurrentIndex(index)
+            scale = quarter_beats(project.tempo_unit)
+            self.rate.setRange(min(MIN_QPM / scale, project.tempo_rate), max(MAX_QPM / scale, project.tempo_rate))
+            self.rate.setValue(project.tempo_rate)
+
+
+class TempoSpin(QDoubleSpinBox):
+    def textFromValue(self, value):
+        return self.locale().toString(value, 'f', self.decimals()).rstrip('0').rstrip(self.locale().decimalPoint())
 
 
 def import_bar_control(project,bar_index):
@@ -13,6 +56,17 @@ def import_bar_control(project,bar_index):
     bar.setValue(bar_index+1)
     bar.setToolTip(tr('选择工程中的插入点，最后一个编号表示追加到曲尾。'))
     return bar
+
+
+def import_tempo_control(project, data):
+    rate = getattr(data, 'printed_tempo', None) or data.bpm / quarter_beats(data.tempo_unit)
+    mark = f'{data.tempo_unit} = {rate_text(rate)}'
+    control = QCheckBox(tr('应用文件速度到整个工程：{0}', mark))
+    has_music = (project.notes or project.instrument_notes or project.drum_blocks or
+                 any(not chord.empty for chord in project.chords) or
+                 project.notation.get('lyric_events') or project.notation.get('instrument_lyric_events'))
+    control.setChecked(data.has_tempo and not has_music)
+    return control
 
 
 class IconButton(QToolButton):

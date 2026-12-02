@@ -8,8 +8,7 @@ from lingfeng.ui.piano_roll import PianoRoll
 from lingfeng.ui.controls import DurationSelector, GridSelector, RollViewControls, IconButton
 from lingfeng.music.model import PPQ
 from lingfeng.ui.dialogs import NoteDialog
-from lingfeng.music.recognition import candidate_label, chord_candidates
-from lingfeng.music.rhythm import label as rhythm_label
+from lingfeng.music.recognition import candidate_label, chord_candidates, current_chord_candidate
 from lingfeng.music.chord_operations import contextual_chord_name
 from lingfeng.ui.flow_layout import FlowLayout
 from lingfeng.ui.panes import FloatingPane, RollTransport, RollVolumeControls
@@ -136,8 +135,10 @@ class HarmonyWindow(FloatingPane):
         c=self.current();self.candidates.clear()
         if c:
             if not self.owner.rolls_linked():self.roll.selection=[[c.start,c.end]]
-            for candidate in chord_candidates(c):
+            current=current_chord_candidate(self.owner.project,c)
+            for candidate in chord_candidates(c,self.owner.project):
                 self.candidates.addItem(candidate_label(self.owner.project,c,candidate),candidate)
+                if candidate==current:self.candidates.setCurrentIndex(self.candidates.count()-1)
             if not self.candidates.count():self.candidates.addItem(tr('禁用和弦识别') if c.recognition_disabled else tr('未匹配 / 空区间'),None)
             if locate:self.roll.ensure_tick(c.start)
         self.refresh_summary()
@@ -147,7 +148,7 @@ class HarmonyWindow(FloatingPane):
         c=self.current()
         if c:
             summary=tr('{0} · 起点 {1:g} · 时长 {2:g}（四分音符） · ',contextual_chord_name(self.owner.project,c),c.start/PPQ,c.duration/PPQ).removesuffix(' · ')
-            self.summary.setToolTip(' · '.join(filter(None,(summary,rhythm_label(c,self.owner.project)))))
+            self.summary.setToolTip(summary)
             self.summary.setText(tr('{0} · {1:g} 拍',contextual_chord_name(self.owner.project,c),c.duration/PPQ))
         else:
             self.summary.setText(tr('先添加或选中一个和弦区间'));self.summary.setToolTip(self.summary.text())

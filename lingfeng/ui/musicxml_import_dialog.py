@@ -1,9 +1,9 @@
 """Map MusicXML parts to the destination score and select an insertion bar."""
 
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLabel, QVBoxLayout
 
 from lingfeng.platform.i18n import tr
-from lingfeng.ui.controls import import_bar_control
+from lingfeng.ui.controls import import_bar_control, import_tempo_control
 
 
 class MusicXmlImportDialog(QDialog):
@@ -36,7 +36,7 @@ class MusicXmlImportDialog(QDialog):
             choices.setEnabled(choices.count() > 1)
             self.sources[role] = choices
             form.addRow(label, choices)
-        self.tempo = QCheckBox(tr('应用文件速度到整个工程：{0} BPM', data.bpm))
+        self.tempo = import_tempo_control(project, data)
         layout.addWidget(self.tempo)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.confirm = buttons.button(QDialogButtonBox.StandardButton.Ok)

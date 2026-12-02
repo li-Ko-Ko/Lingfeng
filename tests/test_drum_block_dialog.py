@@ -71,14 +71,14 @@ class DrumBlockDialogTests(unittest.TestCase):
         lane.selected = {block.id}
         def use_preset():
             dialog = APP.activeModalWidget()
-            dialog.patterns.setCurrentIndex(dialog.patterns.findData('rock'))
+            dialog.patterns.setCurrentIndex(dialog.patterns.findData('ssd_money_beat'))
             dialog.speed.setCurrentIndex(dialog.speed.findData(2))
             QTest.mouseClick(dialog.roll_button, LEFT)
         QTimer.singleShot(0, use_preset)
         lane.command('edit_chord')
         updated = lane.block(block.id)
         self.assertFalse(updated.pattern)
-        self.assertEqual((updated.last_pattern_edit['pattern_id'],updated.last_pattern_edit['speed']),('rock',2))
+        self.assertEqual((updated.last_pattern_edit['pattern_id'],updated.last_pattern_edit['speed']),('ssd_money_beat',2))
         self.assertEqual((updated.start,updated.end),(block.start,block.end))
         self.assertEqual(len(self.w.undo_history), 1)
         self.assertTrue(self.w.drum_window.isVisible())

@@ -31,6 +31,9 @@
 /docs/screenshots/*
 !/docs/screenshots/arrangement-0.68.1.png
 !/docs/screenshots/score-0.68.1.png
+!/docs/screenshots/arrangement-0.72.1.png
+!/docs/screenshots/accompaniment-0.72.1.png
+!/docs/screenshots/score-0.72.1.png
 /assets/*
 !/assets/lingfeng.ico
 !/assets/check.svg

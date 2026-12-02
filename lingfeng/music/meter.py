@@ -8,17 +8,21 @@ def signature(project, tick):
     return bar.numerator,bar.denominator
 
 
-def regions(project):
+def regions(project,*,by_groups=False):
+    from lingfeng.music.beat_groups import beat_groups
     result=[]
+    starts=project.starts
     for i,bar in enumerate(project.measures):
-        meter=(bar.numerator,bar.denominator);a,b=project.starts[i:i+2]
-        if result and result[-1][2]==meter:result[-1]=(result[-1][0],b,meter)
+        meter=(bar.numerator,bar.denominator);a,b=starts[i:i+2]
+        if result and result[-1][2]==meter and (not by_groups or beat_groups(bar)==beat_groups(project.measures[i-1])):
+            result[-1]=(result[-1][0],b,meter)
         else:result.append((a,b,meter))
     return result
 
 
 def region_at(project,tick):
-    return next((r for r in regions(project) if r[0]<=tick<r[1]),regions(project)[-1])
+    spans=regions(project,by_groups=True)
+    return next((r for r in spans if r[0]<=tick<r[1]),spans[-1])
 
 
 def resize_bounds(project,chord,start,end):
@@ -27,27 +31,30 @@ def resize_bounds(project,chord,start,end):
     return start,end
 
 
-def rescan_chord(project,chord):
-    """Re-read MIDI unless chord recognition is paused; rhythm has its own switch."""
+def rescan_chord(project,chord,*,key_changed=False):
+    """Re-read performed MIDI, preserving a chosen name while it still matches."""
     if chord.recognition_disabled:return chord
-    from lingfeng.music.recognition import recognize, update_symbol
-    from lingfeng.music.rhythm import analyze
+    from lingfeng.music.recognition import recognize_block, update_symbol
     pitches=[n.pitch for n in chord.render_notes()]
-    if not (chord.recognized and {p%12 for p in pitches}=={p%12 for p in chord.pitches}):
-        update_symbol(chord,recognize(pitches,preferred=(chord.root%12,chord.quality)))
-    match=analyze(chord,project)
-    if match:chord.pattern=match.pattern;chord.gate=match.gate
+    preferred = (chord.root % 12, chord.quality)
+    choices = recognize_block(pitches, preferred, context=project.context_at(chord.start), flat=chord.flat)
+    if chord.root_accidental is not None:
+        selected = next((c for c in choices if (c.root, c.quality) == preferred
+                         and c.root_accidental == chord.root_accidental), None)
+        if selected is not None:
+            choices = [selected]
+    if chord.notes is None and choices and (
+            choices[0].root, choices[0].quality, choices[0].bass) != (*preferred, chord.bass):
+        chord.materialize()
+    update_symbol(chord, choices)
     return chord
 
 
 def moved_chord(project,chord,start,bounds=None):
     """Translate, then crop both sides of one meter region. None means silence."""
-    from lingfeng.music.rhythm import regenerate
     a,b,_=bounds or region_at(project,chord.start)
     left=max(a,start);right=min(b,start+chord.duration)
     if left>=right:return None
-    generated=regenerate(chord,left,right,project)
-    if generated:return generated
     result=copy.deepcopy(chord);result.materialize();result.start=start
     if left>start or right<result.end:
         clipped=result.clip(left,right);clipped.id=result.id;result=clipped
@@ -118,9 +125,5 @@ def splice_chords(project,old_end,new_end,split_regions=True):
                 if first:c.id=old.id;first=False
                 out.append(c)
     project.chords=sorted(out,key=lambda c:c.start)
-    from lingfeng.music.rhythm import analyze
     for c in project.chords:
-        c.bar_aligned=True
         rescan_chord(project,c)
-        match=analyze(c,project)
-        if match:c.pattern=match.pattern;c.gate=match.gate

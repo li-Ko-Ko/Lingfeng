@@ -87,8 +87,8 @@ class DrumDoubleClickTests(unittest.TestCase):
                     QTest.mouseClick(combo,left,pos=QPoint(combo.width()-10,combo.height()//2))
                     menu=combo.pattern_menu
                     self.assertTrue(menu.isVisible())
-                    family=next(f for f in menu.groups if any(a.data()=='shuffle' for a in f.actions()))
-                    option=next(a for a in family.actions() if a.data()=='shuffle')
+                    family=next(f for f in menu.groups if any(a.data()=='ssd_shuffle' for a in f.actions()))
+                    option=next(a for a in family.actions() if a.data()=='ssd_shuffle')
                     QTest.mouseMove(menu,menu.actionGeometry(family.menuAction()).center())
                     QTest.qWait(400)
                     if not family.isVisible():
@@ -103,9 +103,9 @@ class DrumDoubleClickTests(unittest.TestCase):
             QTimer.singleShot(0,choose_shuffle)
             double(top,top.rect_for(roll.block()).center().toPoint())
             self.assertFalse(roll.block().pattern)
-            self.assertEqual(roll.block().last_pattern_edit['pattern_id'],'shuffle')
+            self.assertEqual(roll.block().last_pattern_edit['pattern_id'],'ssd_shuffle')
             w.undo();self.assertIsNotNone(roll.block().hits)
-            w.redo();self.assertEqual(roll.block().last_pattern_edit['pattern_id'],'shuffle')
+            w.redo();self.assertEqual(roll.block().last_pattern_edit['pattern_id'],'ssd_shuffle')
             toggle(roll,0,36)
         w.dirty=False;w.close();app.processEvents()
         self.assertFalse(callbacks,'\n'.join(callbacks))

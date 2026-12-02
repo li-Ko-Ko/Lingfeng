@@ -15,6 +15,8 @@ from lingfeng.engraving.lyrics import events, lyric_track
 from lingfeng.music.chord_spelling import LETTERS, NATURALS, fallback, scale_tones, tone_for
 from lingfeng.music.model import MODES, Note, PPQ, QUALITY_RELATIONS, VARIANT_BASE_MODES
 from lingfeng.music.note_operations import window_notes
+from lingfeng.music.quality_catalog import written_quality
+from lingfeng.music.tempo import rate_text, xml_beat
 from lingfeng.platform.i18n import tr
 
 
@@ -218,8 +220,9 @@ def _harmony(measure,project,chord,tick,offset):
         symbol=chord.display_symbol;context=project.context_at(tick)
         _pitch(node,'root',tone_for(symbol.root,context,chord))
         formula=QUALITY_RELATIONS[symbol.quality]
-        kind=_KIND_BY_FORMULA.get(formula,'other')
-        _element(node,'kind',kind,text=symbol.quality)
+        custom = '@' in symbol.quality
+        kind='other' if custom else _KIND_BY_FORMULA.get(formula,'other')
+        _element(node,'kind',kind,text=written_quality(symbol.quality) if custom else symbol.quality)
         if symbol.bass is not None:_pitch(node,'bass',tone_for(symbol.bass,context,chord))
         if kind=='other':
             for written in formula:
@@ -266,7 +269,9 @@ def _write_part(part,project,track,notes,bars,origin,end,contexts,first):
     harmony_at=sorted(harmony)
     prior_meter=None
     for index,((bar,a,b),by_voice) in enumerate(zip(bars,_groups_by_bar(notes+timed,bars))):
-        source=project.measures[bar];meter=(source.numerator,source.denominator)
+        source=project.measures[bar]
+        beats='+'.join(map(str,source.beat_groups)) if source.beat_groups else str(source.numerator)
+        meter=(beats,source.denominator)
         flags={'implicit':'yes'} if b-a!=source.nominal_ticks else {}
         measure=_element(part,'measure',number=index+1,**flags)
         if index and project.measures[bar-1].break_after:_element(measure,'print',**{'new-system':'yes'})
@@ -282,8 +287,13 @@ def _write_part(part,project,track,notes,bars,origin,end,contexts,first):
         if first and index==0:
             direction=_element(measure,'direction',placement='above')
             metronome=_element(_element(direction,'direction-type'),'metronome')
-            _element(metronome,'beat-unit','quarter');_element(metronome,'per-minute',project.bpm)
-            _element(direction,'sound',tempo=project.bpm)
+            beat = xml_beat(project.tempo_unit)
+            name, dots = beat or ('quarter', 0)
+            _element(metronome, 'beat-unit', name)
+            for _ in range(dots):
+                _element(metronome, 'beat-unit-dot')
+            _element(metronome, 'per-minute', rate_text(project.tempo_rate if beat else project.bpm))
+            _element(direction,'sound',tempo=rate_text(project.bpm))
         if first:
             for offset, name in source.section_points():
                 tick = starts[bar] + offset - origin

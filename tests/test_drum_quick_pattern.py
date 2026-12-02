@@ -31,11 +31,11 @@ class DrumQuickPatternTests(unittest.TestCase):
         self.assertEqual((d.standard_length.text(),d.start_bar.maximum()),('2 bars',2))
         d.start_bar.setValue(2);d.bars.setValue(1)
         self.assertEqual((d.standard_length.text(),d.start_bar.value()),('2 bars',2))
-        d.patterns.pick('rock')
+        d.patterns.pick('ssd_money_beat')
         self.assertEqual(d.standard_length.text(),'1 bar')
         self.assertFalse(d.start_bar.isEnabled())
         self.assertEqual(d.start_bar.value(),1)
-        d.patterns.pick('son_clave_32')
+        d.patterns.pick('ssd_half_time_shuffle')
         self.assertTrue(d.start_bar.isEnabled());self.assertEqual(d.start_bar.value(),1)
 
     def test_second_bar_and_saved_options_stamp_new_extent_without_touching_earlier_performance(self):

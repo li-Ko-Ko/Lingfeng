@@ -3,6 +3,8 @@
 Both docked and floating editors use this gesture controller. Musical bar
 selection and transport loop bounds deliberately have separate state.
 """
+from fractions import Fraction
+
 from PySide6.QtCore import QObject,QTimer,QPointF,Qt
 from PySide6.QtWidgets import QApplication
 from shiboken6 import isValid
@@ -47,8 +49,17 @@ class TimelineGesture(QObject):
         if not self.state:
             if pos.x()>=KEY_W and pos.y()<r.bar_ruler_height:
                 from lingfeng.ui.theme import roll_key_label
-                c=r.project.context_at(self.tick(pos));m=r.project.measures[r.project.measure_at(self.tick(pos))]
-                self.host.setToolTip(f'{roll_key_label(c)}   {m.numerator}/{m.denominator}')
+                from lingfeng.music.beat_groups import meter_label
+                from lingfeng.music.model import PPQ
+                from lingfeng.platform.i18n import tr
+                tick=self.tick(pos)
+                c=r.project.context_at(tick);m=r.project.measures[r.project.measure_at(tick)]
+                tip=f'{roll_key_label(c)}   {meter_label(m)}'
+                if m.ticks<m.nominal_ticks:
+                    length=Fraction(m.ticks,4*PPQ)
+                    tip+='\n'+tr('小节实长：{}',length)
+                if m.section_label():tip+='\n'+m.section_label()
+                self.host.setToolTip(tip)
             else:self.host.setToolTip('')
             edge=pos.y()>=r.bar_ruler_height and r.loop_range and any(abs(pos.x()-r.x_at(t)-self.offset())<=5 for t in r.loop_range)
             self.host.setCursor(Qt.CursorShape.SizeHorCursor if edge else Qt.CursorShape.ArrowCursor);return

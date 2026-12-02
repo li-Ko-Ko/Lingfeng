@@ -1,16 +1,14 @@
 """Case-sensitive chord suffixes shared by ABC, Roman input and catalogue search."""
 import re
 
-from lingfeng.music.quality_catalog import EXPLICIT_SUFFIXES, QUALITY_RELATIONS, TSUMUGI_ALIASES, written_quality
+from lingfeng.music.quality_catalog import (BUILTIN_CODES, EXPLICIT_SUFFIXES, FORMULA_NAMES,
+                                          QUALITY_RELATIONS, TSUMUGI_ALIASES, project_quality_codes, written_quality)
 from lingfeng.platform.i18n import tr
 
 _LEGACY = {'maj': '', 'M': '', 'min': 'm', '°': 'dim', '°7': 'dim7',
            'ø': 'm7b5', 'ø7': 'm7b5', '+': 'aug', 'm(maj7)': 'mM7', 'mMaj7': 'mM7'}
-_BUILTINS = {**TSUMUGI_ALIASES, **{code: code for code in QUALITY_RELATIONS}, **_LEGACY}
+_BUILTINS = {**TSUMUGI_ALIASES, **{code: code for code in QUALITY_RELATIONS if code in BUILTIN_CODES}, **_LEGACY}
 _BUILTINS.update((name, code) for code, name in EXPLICIT_SUFFIXES.items())
-_FORMULAS = {}
-for _code, _degrees in QUALITY_RELATIONS.items():
-    _FORMULAS.setdefault(frozenset(_degrees), _code)
 
 _LETTERS = dict(zip('CDEFGAB', (0, 2, 4, 5, 7, 9, 11)))
 _SYMBOL = re.compile(r'([A-Ga-g])([#b]{0,2})([^/]*)(?:/([A-Ga-g][#b]{0,2}|[b#]?[1-7]))?')
@@ -22,7 +20,7 @@ def normalize(alias):
 
 
 def primary(code):
-    return _FORMULAS[frozenset(QUALITY_RELATIONS[code])]
+    return FORMULA_NAMES.get(QUALITY_RELATIONS[code], (code,))[0]
 
 
 def builtin_quality(alias):
@@ -30,22 +28,34 @@ def builtin_quality(alias):
         return _BUILTINS[alias]
     match = re.fullmatch(r'(7|m7|maj7|M7)\(\s*([b#]?(?:9|11|13)(?:\s*,\s*[b#]?(?:9|11|13))*)\s*\)', alias)
     if match:
-        degrees = set(QUALITY_RELATIONS[match[1]])
-        degrees.update(item.strip() for item in match[2].split(','))
-        return _FORMULAS.get(frozenset(degrees))
+        # Alternate input order for a known tension list is a parser convenience.
+        tensions = tuple(sorted((item.strip() for item in match[2].split(',')),
+                                key=lambda d:(int(d.lstrip('#b')),d.count('#')-d.count('b'))))
+        names = FORMULA_NAMES.get(QUALITY_RELATIONS[match[1]] + tensions)
+        return names[0] if names else None
     return None
 
 
 def quality_from_suffix(alias):
-    from lingfeng.platform.chord_preferences import custom_aliases
+    from lingfeng.platform.chord_preferences import custom_aliases, named_qualities
     alias = normalize(alias)
     builtin = builtin_quality(alias)
-    return custom_aliases().get(alias) if builtin is None else builtin
+    if builtin is not None:
+        return builtin
+    names = {**custom_aliases(), **named_qualities()}
+    if alias in names:
+        return names[alias]
+    matches = [code for code in project_quality_codes() if written_quality(code) == alias]
+    return matches[0] if len(matches) == 1 else None
 
 
 def aliases_for(code, *, custom=None):
     code = primary(code)
-    source = _BUILTINS if custom is None else custom
+    if custom is None:
+        from lingfeng.platform.chord_preferences import named_qualities
+        source = {**_BUILTINS, **named_qualities()}
+    else:
+        source = custom
     return [name for name, target in source.items() if name and name != written_quality(code) and primary(target) == code]
 
 
@@ -61,7 +71,10 @@ def replace_aliases(current, quality, names):
             raise ValueError(tr('和弦别名无效：{0}', name))
         if re.search('-(?=[b#]?[ivIVA-G])',alias):
             raise ValueError(tr('和弦别名无效：{0}', name))
+        from lingfeng.platform.chord_preferences import named_qualities
         known = builtin_quality(alias)
+        if known is None:
+            known = named_qualities().get(alias)
         if known is None:
             known = result.get(alias)
         if known is not None and primary(known) != code:

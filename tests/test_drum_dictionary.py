@@ -9,7 +9,7 @@ class DrumDictionaryTests(unittest.TestCase):
     def test_archived_data_is_available_but_excluded_from_pickers_and_recognition(self):
         entries=drum_entries()
         self.assertEqual(len(entries),151)
-        self.assertEqual(len(BUILTINS),50)
+        self.assertEqual(len(BUILTINS),13)
         for entry in entries:
             m=Measure(*entry['meter'])
             p=Project(measures=[m],contexts=[Context(0,m.ticks)])

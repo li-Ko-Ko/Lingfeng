@@ -5,7 +5,8 @@ from PySide6.QtCore import QEvent, QRectF, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QAbstractScrollArea, QToolTip
 
-from lingfeng.music.model import PPQ
+from lingfeng.music.model import Measure, PPQ
+from lingfeng.music.beat_groups import beat_spans
 from lingfeng.platform.i18n import tr
 from lingfeng.ui.theme import color, is_dark
 
@@ -20,15 +21,17 @@ class PatternPreview(QAbstractScrollArea):
         self.setMaximumHeight(172)
         self.setAccessibleName(tr('节奏预览'))
         self.notes=[];self.rows=[];self.labels={};self.length=0
-        self.beat=PPQ;self.numerator=4;self.gutter=75;self.scale=1
+        self.beat=PPQ;self.gutter=75;self.scale=1
         for bar in (self.horizontalScrollBar(),self.verticalScrollBar()):
             bar.valueChanged.connect(self.viewport().update)
         self.setToolTip(tr('横向为拍，色条表示每次发音的起点和时值，颜色深浅表示力度。'))
 
-    def set_music(self,notes,length,meter,labels):
+    def set_music(self,notes,length,meter,labels,beat_lines='grouped'):
         self.notes=list(notes);self.length=length
-        self.numerator,denominator=meter
-        self.beat=PPQ*4//denominator
+        self.measure=meter if isinstance(meter,Measure) else Measure(*meter)
+        self.beat_lines=beat_lines
+        self.spans=beat_spans(self.measure,units=beat_lines=='units')
+        self.beat=PPQ*4//self.measure.denominator
         self.labels=labels
         self.rows=sorted(labels,reverse=True)
         self.row_index={pitch:i for i,pitch in enumerate(self.rows)}
@@ -49,20 +52,26 @@ class PatternPreview(QAbstractScrollArea):
         super().resizeEvent(event)
         if hasattr(self,'labels'):self.update_ranges()
 
+    def beat_marks(self, left, right):
+        bar_ticks=self.measure.ticks
+        for bar in range(max(0,int(left)//bar_ticks),int(min(right,self.length))//bar_ticks+1):
+            for index,(start,_) in enumerate(self.spans):
+                tick=bar*bar_ticks+start
+                if left<=tick<=right and tick<=self.length:
+                    yield tick,bar,index
+
     def paintEvent(self,event):
         p=QPainter(self.viewport());w,h=self.viewport().width(),self.viewport().height()
         p.fillRect(self.viewport().rect(),color('#F8FAFC'))
         if not self.length:return
         x_scroll=self.horizontalScrollBar().value();y_scroll=self.verticalScrollBar().value()
         p.setClipRect(self.gutter,0,w-self.gutter,h)
-        first=int(x_scroll/self.scale)//self.beat
-        last=min(ceil(self.length/self.beat),first+ceil(w/(self.beat*self.scale))+1)
-        for beat in range(first,last+1):
-            x=round(self.gutter+beat*self.beat*self.scale-x_scroll)
-            bar,within=divmod(beat,self.numerator)
-            p.setPen(color('#9BACBF' if within==0 else '#DAE2EB'));p.drawLine(x,self.header,x,h)
-            if beat*self.beat<self.length:
-                p.setPen(color('#526477'));p.drawText(x+2,self.header-5,f'{bar+1}.{within+1}')
+        for tick,bar,index in self.beat_marks(x_scroll/self.scale,(x_scroll+w)/self.scale):
+            x=round(self.gutter+tick*self.scale-x_scroll)
+            if index==0 or self.beat_lines!='off':
+                p.setPen(color('#9BACBF' if index==0 else '#DAE2EB'));p.drawLine(x,self.header,x,h)
+            if tick<self.length:
+                p.setPen(color('#526477'));p.drawText(x+2,self.header-5,f'{bar+1}.{index+1}')
         p.setClipping(False)
         for i,pitch in enumerate(self.rows):
             top=self.header+i*self.row_height-y_scroll

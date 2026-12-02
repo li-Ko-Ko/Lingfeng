@@ -33,6 +33,7 @@ class Transport(QObject):
         self.start_time = 0
         self.seconds_per_tick = 60 / 100 / PPQ
         self.loop = False;self.loop_events=[];self.loop_start=0;self.play_tracks=(True,True)
+        self.hidden_drum_pitches = frozenset()
         self.volumes = dict(DEFAULT_VOLUMES)
         from lingfeng.audio.soundbanks import default_audio
         self.settings=default_audio()
@@ -137,11 +138,13 @@ class Transport(QObject):
                 if self.audition_generations.get(ch)!=generation or ch not in self.audition_notes or not self.synth:return
                 counts[pitch]=max(0,counts.get(pitch,0)+(1 if on else -1))
                 if on:
+                    if role == 'drums' and pitch in self.hidden_drum_pitches:
+                        return
                     self.synth.send(0x90|ch,pitch,velocity)
                     if pitch not in self.audition_notes[ch]:self.audition_notes[ch].append(pitch)
-                elif not counts[pitch]:
+                elif not counts[pitch] and pitch in self.audition_notes[ch]:
                     self.synth.send(0x80|ch,pitch)
-                    if pitch in self.audition_notes[ch]:self.audition_notes[ch].remove(pitch)
+                    self.audition_notes[ch].remove(pitch)
             for tick,on,pitch,velocity in sorted(events):
                 ms=round(tick*60000/(bpm*PPQ))
                 if ms==0:dispatch(on,pitch,velocity)
@@ -178,6 +181,13 @@ class Transport(QObject):
             for p in pitches:
                 self.synth.send(0x80 | channel, p)
 
+    def _playback_events(self, project):
+        events = event_list(project, *self.play_tracks)
+        hidden = self.hidden_drum_pitches
+        if not hidden:
+            return events
+        return [event for event in events if event[2] != DRUM_CHANNEL or event[3] not in hidden]
+
     def play(self, project, start=0, end=None, loop=False, melody=True, harmony=True,volumes=None,loop_start=None):
         self.stop()
         self.configure(project.audio)
@@ -189,11 +199,12 @@ class Transport(QObject):
         self.end_follows_project=end is None or (not loop and end==project.end)
         self.seconds_per_tick = 60 / project.bpm / PPQ
         self.loop, self.playing = loop, True
-        all_events = event_list(project, melody, harmony)
+        self.play_tracks = (melody, harmony)
+        all_events = self._playback_events(project)
         events=self.window_events(all_events,start,self.end_tick)
         loop_start=start if loop_start is None else loop_start
         loop_events=self.window_events(all_events,loop_start,self.end_tick)
-        self.loop_events=loop_events;self.loop_start=loop_start;self.play_tracks=(melody,harmony)
+        self.loop_events=loop_events;self.loop_start=loop_start
         self.requested_bounds=(loop,loop_start,None if self.end_follows_project else self.end_tick)
         self.schedule_signature=(tuple(all_events),self.seconds_per_tick,self.end_tick,loop,loop_start)
         self.start_time = time.perf_counter()
@@ -210,14 +221,14 @@ class Transport(QObject):
     def refresh_recording(self,project):
         # Replace the next loop atomically. The current take is heard via monitor.
         if self.playing:
-            events=event_list(project,*self.play_tracks)
+            events=self._playback_events(project)
             if isinstance(self.synth,_ProcessRouter):self.synth.refresh_recording(events)
             else:self.loop_events=self.window_events(events,self.loop_start,self.end_tick)
 
     def revise(self,project):
         """Swap future events in the existing worker without stopping its clock."""
         if not self.playing:return
-        events=event_list(project,*self.play_tracks)
+        events=self._playback_events(project)
         loop,loop_start,bound=self.requested_bounds
         end=project.end if bound is None else min(bound,project.end)
         loop_start=max(0,min(loop_start,end-1))

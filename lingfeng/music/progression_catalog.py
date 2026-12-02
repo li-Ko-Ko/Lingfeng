@@ -1,10 +1,10 @@
-"""Musical recipes transcribed from the public Hooktheory progression index.
+"""Harmonic recipes from Hooktheory and the Super Simple Chords Playground.
 
 Only short identifying titles and harmonic facts are included. No player code,
 song transcriptions, MIDI examples or graphics are distributed. See
 docs/PROGRESSIONS.md for the source, date and figured-bass conversions.
 """
-CATALOG_VERSION=1
+CATALOG_VERSION=2
 SOURCE_URL='https://www.hooktheory.com/theorytab/popular-chord-progressions'
 SOURCE_DATE='2026-10-28'
 # title, Lingfeng Roman recipe, original public Trends path
@@ -30,4 +30,18 @@ HOOKTHEORY_RECIPES=(
     ('A mixolydian cadence','I bVII IV I','b7.4.1'),
     ('Using the bVI to set up a V','I bVI V','b6.5'),
     ('Cadencing via bVII','I V IV bVII I','b7.1'),
+)
+
+# Complete list in the Super Simple Chords Playground's mood selector.
+# The shared harmonic recipes are independent of the chosen piano style/meter.
+MOOD_RECIPES = (
+    ('Happy', 'I V vi IV'),
+    ('Dreamy', 'vi IV I V'),
+    ('Sweet', 'I vi IV V'),
+    ('Hopeful', 'IV V iii vi'),
+    ('Brave', 'I bVII IV I'),
+    ('Gentle', 'I IV I V'),
+    ('Wistful', 'i bVI bIII bVII'),
+    ('Mysterious', 'i bVII bVI V7'),
+    ('Bluesy', 'I7 IV7 I7 I7 IV7 IV7 I7 I7 V7 IV7 I7 V7'),
 )

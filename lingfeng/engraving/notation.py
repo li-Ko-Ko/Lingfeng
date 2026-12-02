@@ -1,5 +1,6 @@
 """Shared vector layout for screen and PDF. No piano-roll range enters layout."""
 from __future__ import annotations
+from lingfeng.music.beat_groups import beat_line_ticks, meter_label
 from dataclasses import dataclass,field,replace
 from pathlib import Path
 import math
@@ -457,8 +458,8 @@ class ScoreLayout:
             if (context.tonic,context.mode)!=(previous.tonic,previous.mode):
                 labels[context.start]=f'1 = {pitch_name(context.tonic)} · {context.mode}'
         measure=p.measures[bar]
-        if bar>0 and (measure.numerator,measure.denominator)!=(p.measures[bar-1].numerator,p.measures[bar-1].denominator):
-            labels[start]=(labels.get(start,'')+'   '+f'{measure.numerator}/{measure.denominator}').strip()
+        if bar>0 and meter_label(measure)!=meter_label(p.measures[bar-1]):
+            labels[start]=(labels.get(start,'')+'   '+meter_label(measure)).strip()
         return sorted(labels.items())
 
     def row_tracks(self,bars):
@@ -1191,13 +1192,9 @@ class ScoreLayout:
         return points,[(b-a)/PPQ for a,b in zip(points,points[1:])]
 
     def section_labels(self,system,bar,x,width):
-        points=positions=None
-        for offset,name in self.project.measures[bar].section_points():
-            if offset:
-                if points is None:points,positions,*_=self.bar_map(system,bar,x,width)
-                yield max(x+28,self.interpolate(points,positions,self.starts[bar]+offset)),name
-            else:
-                yield x+28,name
+        label=self.project.measures[bar].section_label()
+        if label:
+            yield x+28,label
 
     def bar_map(self,system,bar,x,width):
         points,_=self.time_slots(bar,system.fragments[bar])
@@ -1267,7 +1264,7 @@ class ScoreLayout:
             self.text(painter,PAPER_W/2,65,p.title,23,center=True,bold=True)
             self.text(painter,PAPER_W/2,92,p.author,10,MUTED,center=True)
             c=p.context_at(0); m=p.measures[0]
-            self.text(painter,MARGIN,120,f'1 = {pitch_name(c.tonic)}  ·  {c.mode}     {m.numerator}/{m.denominator}     ♩ = {p.bpm}',11)
+            self.text(painter,MARGIN,120,f'1 = {pitch_name(c.tonic)}  ·  {c.mode}     {meter_label(m)}     {p.tempo_label}',11)
         else:
             self.text(painter,MARGIN,44,p.title,11,MUTED)
         if (self.show_melody_colors or tuple(p.melody_names)!=MELODY_NAMES) and p.notation['style']!='traditional':
@@ -1458,7 +1455,7 @@ class ScoreLayout:
                         painter.drawLine(QPointF(x,gy),QPointF(x+bw,gy))
             if style!='traditional' and system.track_voices:
                 painter.setPen(QPen(self.color(BEAT_LINE),.7))
-                for tick in range(start+PPQ*4//measure.denominator,end,PPQ*4//measure.denominator):
+                for tick in beat_line_ticks(p,bar,start):
                     painter.drawLine(QPointF(xpos(tick),system.top+grid_top),QPointF(xpos(tick),system.top+system.grid_bottom))
             painter.setPen(QPen(self.color('#A4ADBA'),.9));painter.drawLine(QPointF(x,line_top),QPointF(x,line_bottom))
             self.draw_drum_cues(painter,system,bar,x,xpos)

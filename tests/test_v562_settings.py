@@ -220,7 +220,8 @@ class ModuleSettingsTests(unittest.TestCase):
         sections = {
             '音源与输入': ('音源与音色…', 'MIDI 键盘输入…'),
             '播放与音符': ('音符与力度…', '播放到曲末后从第一小节继续'),
-            '和弦': ('和弦性质…', '和弦音级快捷键…', '管理和弦进行…', '和弦伴奏节奏型识别', '和弦识别包含旋律 2'),
+            '节奏': ('节奏块缩略图鼓件', '播放跟随节奏块缩略图'),
+            '和弦': ('和弦性质…', '和弦音级快捷键…', '管理和弦进行…', '和弦识别音域…', '和弦识别包含旋律 2'),
             '编辑与导航': ('右键菜单…', '快捷键设置…'),
         }
         for language in ('zh', 'en'):
@@ -257,6 +258,34 @@ class ModuleSettingsTests(unittest.TestCase):
         reopened = self.window()
         self.assertEqual(reopened.chord_lane_height, 88)
         self.assertEqual(reopened.chord_lane.card_height(), 88)
+
+    def test_rhythm_settings_apply_or_cancel_multiple_kit_piece_choices(self):
+        window = self.window()
+        settings = self.open_settings(window)
+        self.choose_category(settings, '节奏')
+        button = self.setting_button(settings, QPushButton, '节奏块缩略图鼓件')
+        follow = self.setting_button(settings, QCheckBox, '播放跟随节奏块缩略图')
+        defaults = set(window.thumbnail_hidden_pitches)
+        self.assertTrue(follow.isChecked())
+        kinds = QDialogButtonBox.StandardButton
+        for outcome in (kinds.Cancel, kinds.Ok):
+            button.click()
+            editor = settings.editor
+            for pitch in (37, 42, 49):
+                item = editor.items[pitch]
+                editor.pieces.scrollToItem(item)
+                QTest.mouseClick(editor.pieces.viewport(), Qt.MouseButton.LeftButton,
+                                 pos=editor.pieces.visualItemRect(item).center())
+            self.assertEqual(editor.hidden_pitches(), (defaults | {37}) - {42, 49})
+            editor.findChild(QDialogButtonBox).button(outcome).click()
+            self.assertIsNone(settings.editor)
+            expected = defaults if outcome == kinds.Cancel else (defaults | {37}) - {42, 49}
+            self.assertEqual(window.thumbnail_hidden_pitches, expected)
+            self.assertEqual(window.transport.hidden_drum_pitches, expected)
+        QTest.mouseClick(follow, Qt.MouseButton.LeftButton)
+        restored = self.window()
+        self.assertFalse(restored.transport.hidden_drum_pitches)
+        self.assertEqual(restored.thumbnail_hidden_pitches, (defaults | {37}) - {42, 49})
 
     def test_checkbox_sync_and_restart_do_not_edit_the_project(self):
         window = self.window()

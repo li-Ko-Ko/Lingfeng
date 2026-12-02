@@ -71,7 +71,29 @@ class TonicTests(unittest.TestCase):
         self.assertEqual(search_recipe('Gm C F',5),'II V I')
         self.assertEqual(search_recipe('Bb F C',0),'bVII IV I')
         self.assertEqual(search_recipe('ii V I',5),'ii V I')
+        self.assertEqual(search_recipe('B Cb',5,'F'),'#IV bV')
+        for query,tonic,name in [('##VI',0,'C'),('bbVII',0,'C'),('Bbb',0,'C'),('A#',6,'Gb')]:
+            with self.subTest(query=query),self.assertRaises(ValueError):
+                search_recipe(query,tonic,name)
         with self.assertRaises(ValueError):search_recipe('nonsense',0)
+
+    def test_search_results_and_applied_roots_keep_the_recipe_spelling(self):
+        values=[dict(name='Borrowed',sequence='bVII V/vi/#5'),dict(name='Raised',sequence='#VI')]
+        dialog=ProgressionManagerDialog(values,query='#VI')
+        try:
+            self.assertEqual([dialog.table.item(i,2).text() for i in range(2)],['A#','Bb – E/G#'])
+        finally:dialog.close()
+        p=score()
+        apply(p,p.chords[0].id,'#VI bVII',False,tonic=0)
+        ids={c.id for c in p.chords[:2]}
+        self.assertEqual(capture(p,ids,tonic=0),'#VI bVII')
+        self.assertEqual([c.name for c in p.chords[:2]],['A#','Bb'])
+
+    def test_transposed_result_names_use_at_most_one_accidental(self):
+        from lingfeng.music.progressions import recipe_chord_name
+        self.assertEqual(recipe_chord_name('#VII',7,'G'),'G')
+        self.assertEqual(recipe_chord_name('bIV',5,'F'),'A')
+        self.assertEqual(recipe_chord_name('V/#7',7,'G'),'D/G')
     def test_all_tonics_roundtrip_inversions_and_qualities(self):
         p=score();p.chords=[Chord(0,3840,55,'mM7',10)]
         for tonic in range(12):

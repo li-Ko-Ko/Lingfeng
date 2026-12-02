@@ -44,6 +44,22 @@ class TwoMelodyScoreTests(unittest.TestCase):
             self.assertEqual(cells[0],cells[1])
             self.assertLess(first.bottom(),second.bottom())
 
+    def test_legacy_section_names_share_the_bar_start_in_every_score_style(self):
+        p=self.project
+        for style in ('traditional','spatial','compact'):
+            with self.subTest(style=style):
+                p.notation['style']=style
+                measure=p.measures[1]
+                measure.set_section_points([])
+                blank=draw(ScoreLayout(p))
+                measure.set_section_points([(0,'verse / chorus')])
+                marked=draw(ScoreLayout(p))
+                self.assertNotEqual(blank,marked)
+                measure.set_section_points([(PPQ,'Verse'),(2*PPQ,'Chorus')])
+                before=p.to_dict()
+                self.assertEqual(draw(ScoreLayout(p)),marked)
+                self.assertEqual(p.to_dict(),before)
+
     def test_spatial_shares_onset_even_with_different_accidental_extents(self):
         p=self.project
         for style in ('spatial','compact'):

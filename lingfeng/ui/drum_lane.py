@@ -16,6 +16,7 @@ from lingfeng.ui.drum_thumbnail import DrumThumbnails, Thumbnail, paint_thumbnai
 from lingfeng.music.drum_clipboard import DrumClipboard
 from lingfeng.music.model import uid, PPQ
 from lingfeng.music.meter import region_at
+from lingfeng.music.beat_groups import beat_line_ticks
 from lingfeng.music.timing import grid_bucket, snap_time
 from lingfeng.platform.i18n import tr
 from lingfeng.ui.piano_roll import ChordLane, KEY_W
@@ -237,6 +238,12 @@ class DrumLane(QWidget):
             x=self.lane.x_at(tick)
             painter.setPen(color('#E4E9EF'))
             painter.drawLine(QPointF(x,0),QPointF(x,self.height()))
+        starts=self.project.starts
+        painter.setPen(color('#C2CDD9'))
+        for bar in range(self.project.measure_at(left),self.project.measure_at(right)+1):
+            for tick in beat_line_ticks(self.project,bar,starts[bar]):
+                x=self.lane.x_at(tick)
+                painter.drawLine(QPointF(x,0),QPointF(x,self.height()))
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         previews={b.id:b for b in self.preview}
         rows=self.arrangement()
@@ -282,7 +289,7 @@ class DrumLane(QWidget):
     def bucket(self,tick):
         return grid_bucket(self.project,tick,*self.grid_settings())
 
-    def add(self,tick,pattern='rock',length='auto'):
+    def add(self,tick,pattern='auto',length='auto'):
         start=self.bucket(tick)[0]
         project=self.project
         bar=project.measure_at(start)
@@ -296,6 +303,9 @@ class DrumLane(QWidget):
             end=start+(beat if unit=='beats' else project.measures[bar].ticks)*int(count)
             end=min(end,region_at(project,start)[1])
         block=DrumBlock(start,end-start,'',hits=[])
+        if pattern=='auto':
+            measure=project.measures[bar]
+            pattern='ssd_money_beat' if (measure.numerator,measure.denominator)==(4,4) else None
         if pattern:block=apply_drum_pattern(project,block,pattern)
         if self.owner.mutate(tr('添加节奏块'),lambda project:project.put_drum_block(block),source=self.history_source):
             self.selected={block.id}
@@ -631,8 +641,10 @@ class DrumLane(QWidget):
         action(menu,'合并相邻节奏块',self.merge,self.can_merge(),'merge')
         menu.addSeparator()
 
-        def populate_patterns(sub,tick,slot,checked=None):
+        def populate_patterns(sub,tick,slot,checked=None,allowed=None):
             for group,patterns in pattern_groups(self.project,tick,labels_only=True):
+                if allowed is not None:patterns=[p for p in patterns if p.id in allowed]
+                if not patterns:continue
                 family=sub.addMenu(tr(group))
                 for pattern in patterns:
                     label=preset_name(pattern.id,pattern.name)
@@ -643,9 +655,12 @@ class DrumLane(QWidget):
         choices=menu.addMenu(tr('应用鼓型'))
         if selected:
             from lingfeng.music.meter import signature
-            choices.setEnabled(len({signature(self.project,b.start) for b in selected})==1)
+            ticks={signature(self.project,b.start):b.start for b in selected}
+            allowed=set.intersection(*({p.id for _,rows in pattern_groups(self.project,t,labels_only=True) for p in rows}
+                                       for t in ticks.values()))
+            choices.setEnabled(bool(allowed))
             identified={b.pattern for b in selected if b.hits is None}
-            populate_patterns(choices,selected[0].start,self.assign,identified if len(identified)==1 else set())
+            populate_patterns(choices,selected[0].start,self.assign,identified if len(identified)==1 else set(),allowed)
         else:choices.setEnabled(False)
         moves=menu.addMenu(tr('节奏块移动'))
         for label,command,direction in [('向左移动一个格点','left',-1),('向右移动一个格点','right',1)]:

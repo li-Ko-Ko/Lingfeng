@@ -14,7 +14,7 @@ from lingfeng.ui.main_window import MainWindow
 from lingfeng.ui.keybindings import normalized, validate, KeyBindingsDialog
 from lingfeng.engraving.notation import ScoreLayout
 from tests.test_v14 import Synth
-from tests.music_reference import bar_events
+from tests.music_reference import bar_events, project_for_pattern
 from tests.menu_helpers import find_action
 
 APP=QApplication.instance() or QApplication([])
@@ -39,7 +39,7 @@ class ChordOperationsTests(unittest.TestCase):
         for code in PATTERNS:
             for materialized in (False,True):
                 with self.subTest(pattern=code,materialized=materialized):
-                    p=Project();c=Chord(960,3840,pattern=code,gate=.73,velocity=81);p.chords=[c,Chord(4800,3840,55)]
+                    p=project_for_pattern(code);c=Chord(960,3840,pattern=code,gate=.73,velocity=81);p.chords=[c,Chord(4800,3840,55)]
                     if materialized:c.materialize()
                     template=pattern_template(c);self.assertIsNotNone(template);self.assertEqual(template.pattern,code)
                     expected=bar_events(template,p,480,5760)

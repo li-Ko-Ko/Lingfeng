@@ -6,6 +6,8 @@ PyChord 1.4.2 supplies the upstream names and aliases. Lingfeng also supports
 close-position add2 and the altered dominant seventh with both #9 and b13.
 See docs/THIRD_PARTY.md for upstream source and MIT licensing.
 """
+from collections import defaultdict
+import re
 from lingfeng.music.tsumugi_qualities import build_aliases
 
 YUE2_QUALITIES = ('', 'm', 'dim', 'aug', '7', 'maj7', 'm7', 'dim7', 'm7b5',
@@ -120,6 +122,11 @@ QUALITY_RELATIONS = {'': ('1', '3', '5'),
 
 TSUMUGI_ALIASES, TSUMUGI_ADDITIONS = build_aliases(QUALITY_RELATIONS)
 QUALITY_RELATIONS.update(TSUMUGI_ADDITIONS)
+# SheetSage2-Refined publishes the same 62 suffixes as Tsumugi-Chords.
+# Register the conventional spellings as selectable names; Harte is an input syntax.
+for _name, _base in TSUMUGI_ALIASES.items():
+    if not _name.startswith(':'):
+        QUALITY_RELATIONS.setdefault(_name, QUALITY_RELATIONS[_base])
 
 # PyChord's stored quality includes a natural 11. Spell it in symbols to
 # distinguish it from Tsumugi's six-note 7(b9,b13).
@@ -127,15 +134,132 @@ EXPLICIT_SUFFIXES = {'7b9b13': '7(b9,11,b13)'}
 
 
 def written_quality(code):
-    return EXPLICIT_SUFFIXES.get(code, code)
+    return EXPLICIT_SUFFIXES.get(code, code.partition('@')[0])
 
 _MAJOR=(0,2,4,5,7,9,11)
 def _pitch(degree):
     value=int(degree.lstrip('b#'))-1
     return _MAJOR[value%7]+12*(value//7)+degree.count('#')-degree.count('b')
 
-QUALITIES={code:tuple(_pitch(d) for d in degrees) for code,degrees in QUALITY_RELATIONS.items()}
-QUALITY_DEGREES={code:tuple(int(d.lstrip('b#')) for d in degrees) for code,degrees in QUALITY_RELATIONS.items()}
+def chord_coordinate(pitches):
+    """C, C#/Db, D, ..., B. Octaves, repetitions and spelling fold together."""
+    coordinate = [0] * 12
+    for pitch in pitches:
+        coordinate[pitch % 12] = 1
+    return tuple(coordinate)
+
+
+class _QualityTable(dict):
+    """An open chord can still read its embedded formula after a user removes its alias."""
+
+    def __init__(self, value, entries=()):
+        super().__init__(entries)
+        self.value = value
+
+    def __missing__(self, code):
+        if not isinstance(code,str) or '@' not in code:
+            raise KeyError(code)
+        name, formula = code.split('@',1)
+        degrees = tuple(formula.split('.'))
+        try:
+            custom_code(name,degrees)
+        except ValueError:
+            raise KeyError(code) from None
+        return self.value(name,degrees)
+
+    def __contains__(self, code):
+        if super().__contains__(code):
+            return True
+        try:
+            self.__missing__(code)
+        except KeyError:
+            return False
+        return True
+
+
+QUALITY_RELATIONS = _QualityTable(lambda name,degrees:degrees, QUALITY_RELATIONS)
+QUALITIES = _QualityTable(lambda name,degrees:tuple(map(_pitch,degrees)))
+QUALITY_DEGREES = _QualityTable(lambda name,degrees:tuple(int(d.lstrip('b#')) for d in degrees))
+FORMULA_NAMES = defaultdict(list)
+COORDINATE_INDEX = defaultdict(list)
+QUALITY_ORDER_INDEX = {}
+
+
+def _register(code, degrees):
+    names = FORMULA_NAMES[degrees]
+    if not names:
+        tones = tuple(map(_pitch, degrees))
+        # Keep the formula in the index so a later alias immediately appears on all roots.
+        for root in range(12):
+            complete = chord_coordinate(root + n for n in tones)
+            COORDINATE_INDEX[complete].append((root, degrees, False))
+            if '5' in degrees:
+                reduced = chord_coordinate(root + n for n, degree in zip(tones, degrees) if degree != '5')
+                if reduced != complete and sum(reduced) >= 2:
+                    COORDINATE_INDEX[reduced].append((root, degrees, True))
+        numbers = tuple(int(d.lstrip('b#')) for d in degrees)
+    else:
+        tones = QUALITIES[names[0]]
+        numbers = QUALITY_DEGREES[names[0]]
+    names.append(code)
+    QUALITY_ORDER_INDEX[code] = max(QUALITY_ORDER_INDEX.values(),default=-1) + 1
+    QUALITIES[code] = tones
+    QUALITY_DEGREES[code] = numbers
+    QUALITY_RELATIONS[code] = degrees
+
+
+for _code, _formula in QUALITY_RELATIONS.items():
+    _register(_code, _formula)
+
+BUILTIN_CODES = frozenset(QUALITIES)
+_project_codes = set()
+
+
+def custom_code(name, degrees):
+    """An immutable project key includes the written formula to prevent cross-project collisions."""
+    if (not isinstance(name, str) or len(name) > 48 or
+            not re.fullmatch(r'[\w+°øΔ-][\w+°øΔ#-]*(?:\([#b*]?\d+(?:,[#b*]?\d+)*\))?', name)
+            or name.startswith(('b','#','i','I','v','V')) or name.upper() in ('N','X','NC')
+            or re.search(r'-(?=[b#]?[ivIVA-G])',name)):
+        raise ValueError('和弦性质名称无效。')
+    if (not isinstance(degrees, (list,tuple)) or not 2 <= len(degrees) <= 16
+            or degrees[0] != '1' or any(not isinstance(d,str) or not re.fullmatch(
+                r'(?:bb|##|b|#)?(?:[1-9]|1[0-5])',d) for d in degrees)
+            or len(set(degrees)) != len(degrees)):
+        raise ValueError('音级须以 1 开头，可使用 b、#、bb、## 和 1–15 的音级，每项只写一次。')
+    return name + '@' + '.'.join(degrees)
+
+
+def restore_quality(code, *, from_project=False):
+    """Decode an LFS quality without replacing a definition already used by another score."""
+    if isinstance(code,str) and '@' in code and code not in QUALITIES.keys():
+        name, formula = code.split('@',1)
+        degrees = tuple(formula.split('.'))
+        if custom_code(name,degrees) != code:
+            raise ValueError('和弦性质定义无效。')
+        _register(code,degrees)
+        QUALITY_LABELS[code] = _LABELS_BY_DEGREES.get(degrees, name)
+    if from_project and isinstance(code,str) and code in QUALITIES and code not in BUILTIN_CODES:
+        _project_codes.add(code)
+    return code
+
+
+def project_quality_codes():
+    return frozenset(_project_codes)
+
+
+def discard_inactive_names(active):
+    for code in set(QUALITIES) - active:
+        degrees = QUALITY_RELATIONS.pop(code)
+        names = FORMULA_NAMES[degrees]
+        names.remove(code)
+        if not names:
+            del FORMULA_NAMES[degrees]
+            for coordinate, matches in list(COORDINATE_INDEX.items()):
+                matches[:] = [match for match in matches if match[1] != degrees]
+                if not matches:
+                    del COORDINATE_INDEX[coordinate]
+        del QUALITIES[code], QUALITY_DEGREES[code], QUALITY_LABELS[code], QUALITY_ORDER_INDEX[code]
 
 _YUE2_BY_PITCH_SET = {
     frozenset(pitch % 12 for pitch in QUALITIES[code]): code for code in YUE2_QUALITIES
@@ -194,7 +318,8 @@ _BASE_LABELS={
 # Alias labels follow the same written degrees, not merely pitch-class equality
 # (dim7's bb7 must remain a seventh and add9 must not turn into add2).
 _LABELS_BY_DEGREES={QUALITY_RELATIONS[code]:label for code,label in _BASE_LABELS.items() if code in QUALITY_RELATIONS}
-QUALITY_LABELS={code:_BASE_LABELS.get(code,_LABELS_BY_DEGREES.get(degrees,code+' 和弦')) for code,degrees in QUALITY_RELATIONS.items()}
+QUALITY_LABELS = _QualityTable(lambda name,degrees:_LABELS_BY_DEGREES.get(degrees,name),
+    {code:_BASE_LABELS.get(code,_LABELS_BY_DEGREES.get(degrees,code+' 和弦')) for code,degrees in QUALITY_RELATIONS.items()})
 
 
 def quality_label(code):

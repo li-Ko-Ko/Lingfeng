@@ -224,7 +224,7 @@ class DrumPianoRollTests(unittest.TestCase):
             self.assertIn('Snare',roll.kit.itemText(roll.kit.findData(38)))
             self.assertIn('Snare',roll.kit_label(38))
             quick=DrumBlockDialog(self.w.project,roll.block(),roll)
-            self.assertEqual(quick.patterns.itemText(quick.patterns.findData('four_floor')),'Four on the floor')
+            self.assertEqual(quick.patterns.itemText(quick.patterns.findData('ssd_four_on_the_floor')),'Four on the Floor')
             self.assertEqual(quick.save_button.text(),i18n.tr('另存为鼓型…'))
             quick.deleteLater()
 
@@ -299,4 +299,4 @@ class DrumPianoRollTests(unittest.TestCase):
         key=entry['id']
         quick=DrumBlockDialog(self.w.project,roll.block(),self.w)
         self.assertEqual(quick.patterns.findData(key),-1)
-        self.assertGreaterEqual(quick.patterns.findData('rock'),0)
+        self.assertGreaterEqual(quick.patterns.findData('ssd_money_beat'),0)

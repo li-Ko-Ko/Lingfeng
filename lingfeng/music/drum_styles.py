@@ -7,17 +7,6 @@ three subdivisions per pulse. Rows repeat or truncate at the local barline.
 from lingfeng.music.model import DrumHit, PPQ
 
 
-GROUPS = {
-    '流行与摇滚': ('rock','half_time','arena_rock','garage_rock','punk_drive','funk_sixteenths'),
-    '情歌与慢歌': ('pop_ballad','acoustic_ballad','soul_ballad','triplet_ballad'),
-    '电子与嘻哈': ('four_floor','dance_pop','disco','house','techno','electro','drum_and_bass',
-                 'uk_two_step','trance_drive','boom_bap','trap_hats'),
-    '爵士与蓝调': ('shuffle','jazz_swing','slow_blues'),
-    '拉丁与加勒比': ('bossa','samba','merengue','salsa_bell','reggae_one_drop','dembow',
-                    'son_clave_32','son_clave_23','rumba_clave_32','rumba_clave_23'),
-    '非洲律动': ('afrobeat_pocket','amapiano','bell_dialogue'),
-}
-
 STYLES = {
     'acoustic_ballad': ('原声情歌', (
         (35,'X... .... x... ....'), (37,'.... x... .... x...'),
@@ -139,7 +128,7 @@ LESSON_BEATS = {
     'ssd_blast_beat': ('Blast Beat', ((46, 'xx xx xx xx'), (36, 'xx xx xx xx'),
                                      (38, '.X.x .X.x .X.x .X.x'))),
 }
-GROUPS['Super Simple Drum'] = tuple(LESSON_BEATS)
+GROUPS = {'Super Simple Drum': tuple(LESSON_BEATS)}
 STYLES.update(LESSON_BEATS)
 
 # Traditional five-stroke timelines. Each index denotes an eighth note in
@@ -160,7 +149,7 @@ def clave_hits(key):
             for bar,side in enumerate(CLAVES[key][1]) for i,eighth in enumerate(side)]
 
 
-def style_hits(key, numerator, denominator):
+def legacy_style_hits(key, numerator, denominator):
     unit = PPQ * 4 // denominator
     compound = denominator in (8,16) and numerator >= 6 and numerator % 3 == 0
     pulses = numerator // 3 if compound else numerator
@@ -185,4 +174,92 @@ def style_hits(key, numerator, denominator):
                 tick = pulse*pulse_ticks+offset
                 duration = min(PPQ//8, pulse_ticks//len(cell), numerator*unit-tick)
                 result.append(DrumHit(tick,pitch,_VELOCITY[stroke],duration))
+    return sorted(result,key=lambda h:(h.start,h.pitch))
+
+
+# Reference pages describe the groove or the instrumental roles. Except for
+# the named teaching exercises and traditional claves, these are Lingfeng GM
+# arrangements. The subdivisions, fills and velocities are authored here.
+_NI = ('Native Instruments', 'https://www.native-instruments.com/blogs/blog/drum-patterns')
+_LUM = 'https://lumbeat.com/drum-machine/patterns/'
+_PLASTIC = 'https://plastic.audio/drum-patterns/'
+SOURCES = {key: ('Super Simple Drum', 'https://supersimpledrum.com/drum-beats/'+key[4:].replace('_','-'))
+           for key in LESSON_BEATS}
+for keys, source in (
+    ('rock half_time arena_rock garage_rock acoustic_ballad pop_ballad', ('Lumbeat', _LUM+'rock-pop/')),
+    ('jazz_swing funk_sixteenths boom_bap house trap_hats drum_and_bass', _NI),
+    ('soul_ballad', ('Lumbeat', _LUM+'funk-soul/')),
+    ('four_floor disco dance_pop', ('Plastic', _PLASTIC+'disco/')),
+    ('punk_drive', ('Plastic', _PLASTIC+'punk/')),
+    ('slow_blues shuffle triplet_ballad bell_dialogue', ('Plastic', _PLASTIC+'six-eight/')),
+    ('uk_two_step', ('Plastic', _PLASTIC+'uk-garage/')),
+    ('electro', ('Lumbeat', _LUM+'electro-miami-bass/')),
+    ('techno', ('Lumbeat', _LUM+'techno/')),
+    ('trance_drive', ('Native Instruments','https://www.native-instruments.com/blogs/blog/electronic-music')),
+    ('bossa samba son_clave_32 son_clave_23 rumba_clave_32 rumba_clave_23', ('Lumbeat', _LUM+'latin/')),
+    ('salsa_bell merengue', ('Plastic', _PLASTIC+'latin/')),
+    ('reggae_one_drop', ('Super Simple Drum','https://supersimpledrum.com/drum-beats/one-drop')),
+    ('dembow', ('Plastic', _PLASTIC+'reggaeton/')),
+    ('afrobeat_pocket', ('Joe the Drummer','https://joethedrummer.com/how-to-play-afrobeat-on-drums-youtube-video/')),
+    ('amapiano', ('Native Instruments','https://www.native-instruments.com/blogs/blog/amapiano-music')),
+):
+    SOURCES.update(dict.fromkeys(keys.split(),source))
+
+ALL_METERS = frozenset((n,d) for n in range(1,17) for d in (2,4,8,16))
+DRUM_METERS = dict.fromkeys(SOURCES, frozenset({(4,4)}))
+for key in ('rock','shuffle','half_time'):
+    DRUM_METERS[key] = ALL_METERS  # Locally arranged using the project's beat groups.
+for key in ('acoustic_ballad','pop_ballad','triplet_ballad','slow_blues','jazz_swing','bell_dialogue'):
+    DRUM_METERS[key] = frozenset({(3,4),(4,4),(6,8),(9,8),(12,8)})
+for key in ('bossa','samba','merengue','salsa_bell'):
+    DRUM_METERS[key] = frozenset({(2,4),(2,2),(4,4)})
+for key in CLAVES:
+    DRUM_METERS[key] = frozenset(CLAVE_METERS)
+
+# The other offered meters are Lingfeng arrangements of the reference feel.
+REFERENCE_METERS = dict.fromkeys(SOURCES, (4,4))
+REFERENCE_METERS.update(merengue=(2,4), bell_dialogue=(12,8), slow_blues=(12,8),
+                        triplet_ballad=(6,8))
+
+# Per-voice replacements for the independent style arrangements. Kept apart
+# from the legacy rows so that opening an older project can recover its MIDI.
+_REVOICED = {
+    'acoustic_ballad': (70, 'x... ..g. x.g. ..g.'), 'pop_ballad': (54, '.... ..x. .... ..g.'),
+    'soul_ballad': (36, 'X... ..g. x..x ....'), 'triplet_ballad': (51, 'Xgx xgx Xgg xgx'),
+    'arena_rock': (36, 'X... ..g. X.x. ...x'), 'garage_rock': (35, 'X.x. .... X... ..x.'),
+    'punk_drive': (36, 'X.x. ..x. X.x. ....'), 'funk_sixteenths': (36, 'X.x. .... .x.. ...x'),
+    'disco': (54, '.... ..g. .... ..x.'), 'house': (63, '.... ...g ..x. ....'),
+    'dance_pop': (42, 'X.x. x.x. X.x. x.xx'), 'techno': (47, '...g ..x. .... ..x.'),
+    'electro': (56, '..x. .... .x.. ...g'), 'drum_and_bass': (36, 'X... .... ..X. ...g'),
+    'uk_two_step': (36, 'X..... ....x. ...... ..x...'), 'trance_drive': (42, 'x.g. xgxg x.g. xgxx'),
+    'boom_bap': (36, 'X... ...g .xX. ....'), 'trap_hats': (42, 'X...x... x...x.x. X...x... x...xggx'),
+    'jazz_swing': (38, '... ..g .g. ...'), 'slow_blues': (45, '... ..g ... ..x'),
+    'bossa': (36, 'X..g .... x..g ..x.'), 'samba': (35, 'x..g X... x..g X...'),
+    'merengue': (73, 'X.xx x.x. X.xx x.x.'), 'salsa_bell': (56, 'X.x. x... X.x. x.x.'),
+    'reggae_one_drop': (70, 'g... .... g... ..g.'), 'dembow': (40, '...X ..x. .... ..X.'),
+    'afrobeat_pocket': (36, 'X... ..x. ...g ..x.'), 'amapiano': (41, '.... ..x. ...g .X.x'),
+    'bell_dialogue': (56, 'X.x .x. x.x .xx'),
+}
+
+
+def style_hits(key, groups, denominator):
+    unit = PPQ*4//denominator
+    if key in LESSON_BEATS:
+        # The source counts four quarter-note beats even if a conductor marks two.
+        return legacy_style_hits(key,4,4)
+    rows = dict(STYLES[key][1])
+    pitch, accents = _REVOICED[key]
+    rows[pitch] = accents
+    result = []
+    for pitch, row in rows.items():
+        cells = row.split()
+        tick = 0
+        for index, size in enumerate(groups):
+            span = size*unit
+            cell = cells[index % len(cells)]
+            for step, stroke in enumerate(cell):
+                if stroke == '.':continue
+                offset = (0,2,4,5)[step]*span//6 if size==3 and len(cell)==4 else step*span//len(cell)
+                result.append(DrumHit(tick+offset,pitch,_VELOCITY[stroke],min(PPQ//8,span//len(cell),span-offset)))
+            tick += span
     return sorted(result,key=lambda h:(h.start,h.pitch))

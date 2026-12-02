@@ -22,7 +22,7 @@ def segment_signature(p, first, last):
             item=(max(a,c.start)-a,min(b,c.end)-a,c.tonic,c.mode)
             if contexts and contexts[-1][1]==item[0] and contexts[-1][2:]==item[2:]:contexts[-1]=(contexts[-1][0],item[1],*item[2:])
             else:contexts.append(item)
-    chords=tuple((max(a,c.start)-a,min(b,c.end)-a,c.root,c.quality,c.bass,c.flat,c.recognized,c.instrument_analysis)
+    chords=tuple((max(a,c.start)-a,min(b,c.end)-a,c.root,c.quality,c.bass,c.bass_unknown,c.flat,c.root_accidental,c.recognized,c.instrument_analysis)
                  for c in p.chords if c.start<b and c.end>a)
     measures=tuple((m.numerator,m.denominator,m.ticks,m.section_points()) for m in p.measures[first:last])
     return b-a,tuple(events),tuple(contexts),chords,measures
